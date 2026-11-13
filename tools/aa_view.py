@@ -118,6 +118,10 @@ class View(object):
             frame, self.frame = self.frame, None
             self.image.configure(data=b'P6 %d %d 255\n' % (W, H) + frame, format='PPM')
             self.shown += 1
+        if not self.session_thread.is_alive():   # the session over (the cable out): the window closes by itself
+            log('session over (%s): closing' % self.session.gone)
+            self.close()
+            return
         self.root.after(15, self.paint)
 
     def close(self):
@@ -130,7 +134,8 @@ class View(object):
 
     def run(self):
         log('=== aa_view started')
-        guarded('session', self.session.run, seconds=3600).start()
+        self.session_thread = guarded('session', self.session.run, seconds=3600)
+        self.session_thread.start()
         guarded('decoder', self.decoded).start()
         guarded('stats', self.stats).start()
         self.paint()

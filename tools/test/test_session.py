@@ -66,5 +66,26 @@ class Interleaved(unittest.TestCase):
         self.assertEqual(got, [(4, b'\x00\x01audio'), (3, b'\x00\x00' + b'v' * 100 + b'w' * 50)])
 
 
+class Unplugged(unittest.TestCase):
+    def test_cable_out_ends_the_session(self):   # (the user 2026-11-13: the app must end by itself, not hang)
+        import time
+        import aa_bench
+        import usb.core
+
+        class Gone(object):
+            def read(self, n, timeout=0):
+                raise usb.core.USBError('No such device (it may have been disconnected)', 19, 19)
+
+            def write(self, data, timeout=0):
+                raise usb.core.USBError('No such device', 19, 19)
+
+        s = aa_bench.Session(Gone(), Gone(), bytearray(), None, video=io.BytesIO())
+        t0 = time.time()
+        s.run(seconds=30)
+        self.assertLess(time.time() - t0, 2)
+        self.assertIn('No such device', s.gone)
+        s.send(1, b'x')   # after it: sends do nothing (no TLS touched, no error)
+
+
 if __name__ == '__main__':
     unittest.main()

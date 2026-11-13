@@ -176,12 +176,18 @@ class Session(object):
         self.audio_session = {}
         self.audio = audio or {}   # channel -> a player with put(pcm) (aa_view: ffplay)
         self.video = video or open(os.path.join(HERE, 'phone.h264'), 'wb')   # (aa_view: ffmpeg's input)
-        self.lock = threading.Lock()   # (the reading thread's acks, the viewer's touches)
+        self.lock = threading.Lock()
+        self.gone = None   # why the phone is gone (the cable out), None while it is there   # (the reading thread's acks, the viewer's touches)
 
     def send(self, ch, msg, control=False):
+        if self.gone:
+            return
         with self.lock:
             self.tls.obj.write(msg)
-            self.ep_out.write(aap.frame(ch, self.tls.out.read(), control=control, encrypted=True), timeout=3000)
+            try:
+                self.ep_out.write(aap.frame(ch, self.tls.out.read(), control=control, encrypted=True), timeout=3000)
+            except usb.core.USBError as e:   # (a touch or an ack after the cable went out)
+                self.gone = str(e)
 
     def control(self, mid, body):
         if mid == aamsg.DISCOVERY_REQUEST:
@@ -277,10 +283,16 @@ class Session(object):
         while time.time() < end:
             try:
                 whole = joiner.add(self.read_plain())
+                if whole:
+                    self.one(*whole)
             except usb.core.USBTimeoutError:
                 continue
-            if whole:
-                self.one(*whole)
+            except usb.core.USBError as e:   # the cable out (or the phone gone): the session ends by itself
+                self.gone = str(e)
+                print('phone gone: %s - the session ends' % e)
+                break
+            if self.gone:
+                break
         self.video.close()
         took = time.time() - self.t0 if self.t0 else 0
         print('video: %d frames, %d KB in %.1f s (%.1f frames a second) -> phone.h264' % (
