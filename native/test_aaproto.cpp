@@ -1,0 +1,277 @@
+// The Android Auto protocol's bytes (aaproto.h) on the PC: the same bytes as the bench's Python tests
+// (tools/test/test_aap.py, test_pb.py), worked out from aasdk's .proto files and proved with a phone.
+#include <stdio.h>
+#include <string.h>
+#include "aaproto.h"
+
+static int s_checks, s_failed;
+
+static void Check(bool ok, const char* what)
+{
+    s_checks++;
+    if (!ok) {
+        s_failed++;
+        printf("FAIL: %s\n", what);
+    }
+}
+
+static bool Is(const AaBuf& b, const char* hex)   // the buffer's bytes as hex (spaces ignored)
+{
+    u8 want[512];
+    int n = 0;
+    for (const char* p = hex; *p; p++) {
+        if (*p == ' ')
+            continue;
+        unsigned v;
+        sscanf(p, "%2x", &v);
+        want[n++] = (u8)v;
+        p++;
+    }
+    return !b.bad && b.n == n && !memcmp(b.p, want, n);
+}
+
+static bool Has(const AaBuf& b, const u8* part, int len)
+{
+    for (int i = 0; i + len <= b.n; i++)
+        if (!memcmp(b.p + i, part, len))
+            return true;
+    return false;
+}
+
+static u8    s_room[1024];
+static AaBuf s_b;
+static AaBuf* Fresh()
+{
+    AaInit(&s_b, s_room, sizeof(s_room));
+    return &s_b;
+}
+
+static void TestPb()
+{
+    PbVarint(Fresh(), 0);
+    Check(Is(s_b, "00"), "varint 0");
+    PbVarint(Fresh(), 127);
+    Check(Is(s_b, "7f"), "varint 127");
+    PbVarint(Fresh(), 128);
+    Check(Is(s_b, "8001"), "varint 128");
+    PbVarint(Fresh(), 800);
+    Check(Is(s_b, "a006"), "varint 800");
+    PbVarint(Fresh(), (unsigned __int64)(__int64)-1);
+    Check(Is(s_b, "ffffffffffffffffff01"), "varint -1: ten bytes");
+    PbUint(Fresh(), 1, 3);
+    Check(Is(s_b, "0803"), "uint");
+    PbBool(Fresh(), 6, true);
+    Check(Is(s_b, "3001"), "bool");
+    PbString(Fresh(), 2, "Ab");
+    Check(Is(s_b, "12024162"), "string");
+    int m = PbBegin(Fresh(), 4);
+    PbUint(&s_b, 1, 1);
+    PbEnd(&s_b, m);
+    Check(Is(s_b, "22020801"), "a sub-message");
+    m = PbBegin(Fresh(), 1);
+    for (int i = 0; i < 100; i++)
+        PbUint(&s_b, 2, 1);
+    PbEnd(&s_b, m);
+    Check(!s_b.bad && s_b.n == 203 && s_b.p[0] == 0x0a && s_b.p[1] == 0xc8 && s_b.p[2] == 0x01 && s_b.p[3] == 0x10,
+          "a sub-message longer than 127: its length in two bytes, the body moved after it");
+}
+
+static void TestRead()
+{
+    static const u8 d[] = { 0x08, 0x96, 0x01, 0x12, 0x02, 'A', 'b', 0x22, 0x00 };
+    PbField f;
+    int at = 0;
+    Check(PbNext(d, sizeof(d), &at, &f) && f.field == 1 && f.wire == 0 && f.v == 150, "read: a varint");
+    Check(PbNext(d, sizeof(d), &at, &f) && f.field == 2 && f.len == 2 && !memcmp(f.data, "Ab", 2), "read: bytes");
+    Check(PbNext(d, sizeof(d), &at, &f) && f.field == 4 && f.len == 0, "read: empty bytes");
+    Check(!PbNext(d, sizeof(d), &at, &f), "read: the end");
+    static const u8 fx[] = { 0x09, 1, 1, 1, 1, 1, 1, 1, 1, 0x15, 2, 2, 2, 2, 0x18, 0x05 };
+    at = 0;
+    Check(PbNext(fx, sizeof(fx), &at, &f) && f.field == 1 && f.len == 8 && PbNext(fx, sizeof(fx), &at, &f) &&
+          f.field == 2 && f.len == 4 && PbNext(fx, sizeof(fx), &at, &f) && f.field == 3 && f.v == 5,
+          "read: fixed64 and fixed32 stepped over");
+    static const u8 cut[] = { 0x12, 0x05, 'A' };
+    at = 0;
+    Check(!PbNext(cut, sizeof(cut), &at, &f), "read: bytes longer than the message - broken");
+    static const u8 open[] = { 0x08, 0x96 };
+    at = 0;
+    Check(!PbNext(open, sizeof(open), &at, &f), "read: a varint cut - broken");
+    Check(PbGet(d, sizeof(d), 1, 7) == 150 && PbGet(d, sizeof(d), 9, 7) == 7, "get: a field or the default");
+}
+
+static void TestFrames()
+{
+    u8 out[32];
+    static const u8 pl[] = { 0x00, 0x07, 'a', 'b' };
+    int n = AaFrameWhole(out, sizeof(out), 5, AA_CONTROL | AA_ENCRYPTED, pl, 4);
+    static const u8 want[] = { 5, 0x0F, 0, 4, 0, 7, 'a', 'b' };
+    Check(n == 8 && !memcmp(out, want, 8), "frame: whole, control, encrypted");
+    Check(AaFrameWhole(out, 7, 5, 0, pl, 4) == 0, "frame: no room - 0");
+    static const u8 whole[] = { 0, 3, 0, 8, 0, 2, 0, 1, 0, 7, 0, 0, 'r' };
+    AaFrame f;
+    Check(AaParse(whole, sizeof(whole), &f) == 12 && f.channel == 0 && f.flags == 3 && f.len == 8 && f.total == 8 &&
+          f.payload == whole + 4, "parse: a whole frame");
+    static const u8 first[] = { 3, 0x09, 0, 2, 0, 0, 0x10, 0, 'x', 'y' };
+    Check(AaParse(first, sizeof(first), &f) == 10 && f.channel == 3 && f.total == 4096 && f.len == 2 &&
+          f.payload == first + 8, "parse: a first of several carries the whole length");
+    Check(!AaParse(whole, 3, &f) && !AaParse(whole, 11, &f) && !AaParse(first, 7, &f), "parse: not all there - 0");
+    static const u8 last[] = { 3, 0x0A, 0, 1, 'z' };
+    Check(AaParse(last, sizeof(last), &f) == 5 && f.len == 1 && f.total == 1, "parse: a last frame, short header");
+}
+
+static void TestMessages()
+{
+    AaVersionRequest(Fresh());
+    Check(Is(s_b, "000100010001"), "version request 1.1");
+    static const u8 resp[] = { 0, 2, 0, 1, 0, 7, 0, 0 };
+    int ma = 0, mi = 0, st = 9;
+    Check(AaVersionResponse(resp, 8, &ma, &mi, &st) && ma == 1 && mi == 7 && st == 0, "version response 1.7, 0");
+    Check(!AaVersionResponse(resp, 7, &ma, &mi, &st) && !AaVersionResponse(resp + 2, 6, &ma, &mi, &st),
+          "version response: short or another message - false");
+    AaOpenResponse(Fresh());
+    Check(Is(s_b, "00080800"), "channel open: OK");
+    AaSetupResponse(Fresh());
+    Check(Is(s_b, "8003 0802 1001 1800"), "setup: OK, 1 unacked, config 0");
+    AaVideoFocus(Fresh());
+    Check(Is(s_b, "8008 0801 1000"), "video focus");
+    AaMediaAck(Fresh(), 7);
+    Check(Is(s_b, "8004 0807 1001"), "media ack");
+    AaSensorStartResponse(Fresh());
+    Check(Is(s_b, "8002 0800"), "sensor start: OK");
+    AaDrivingStatus(Fresh());
+    Check(Is(s_b, "8003 6a02 0800"), "driving status: unrestricted");
+    AaNight(Fresh(), true);
+    Check(Is(s_b, "8003 5202 0801"), "night");
+    static const u8 ping[] = { 0x08, 0x05 };
+    AaPingResponse(Fresh(), ping, 2);
+    Check(Is(s_b, "000c 0805"), "ping: the timestamp back");
+    AaAudioFocusResponse(Fresh(), 1);
+    Check(Is(s_b, "0013 0801"), "audio focus: gain -> gain");
+    AaAudioFocusResponse(Fresh(), 4);
+    Check(Is(s_b, "0013 0803"), "audio focus: release -> loss");
+    AaAudioFocusResponse(Fresh(), 2);
+    Check(Is(s_b, "0013 0802"), "audio focus: transient -> transient");
+    AaNavFocusResponse(Fresh());
+    Check(Is(s_b, "000e 0802"), "navigation focus");
+    AaMicResponse(Fresh());
+    Check(Is(s_b, "8006 0800 1000"), "microphone open");
+    AaBindingResponse(Fresh());
+    Check(Is(s_b, "8003 0800"), "key binding: OK");
+    AaTouch(Fresh(), 420, 200, AA_RELEASE, 5);
+    Check(Is(s_b, "8001 0805 1a0e 0a08 08a403 10c801 1800 1000 1801"), "touch: release at 420, 200");
+}
+
+static void TestDiscovery()
+{
+    AaDiscoveryResponse(Fresh(), "VestaHome");
+    // (the channels' bytes as the bench's aamsg.py makes them - proved with the phone)
+    static const u8 media[] = { 0x0a, 0x14, 0x08, 0x04, 0x1a, 0x10, 0x08, 0x01, 0x10, 0x03, 0x1a, 0x08,
+                                0x08, 0x80, 0xf7, 0x02, 0x10, 0x10, 0x18, 0x02, 0x28, 0x01 };
+    Check(s_b.n > 24 && s_b.p[0] == 0 && s_b.p[1] == 6 && !memcmp(s_b.p + 2, media, sizeof(media)),
+          "discovery: id 6, the media sound first (48 kHz stereo 16-bit, in a call too)");
+    static const u8 video[] = { 0x08, 0x03, 0x1a, 0x11, 0x08, 0x03, 0x22, 0x0b, 0x08, 0x01, 0x10, 0x01, 0x18, 0x00,
+                                0x20, 0x00, 0x28, 0x8c, 0x01, 0x28, 0x01 };
+    Check(Has(s_b, video, sizeof(video)), "discovery: video 480p 30 fps 140 dpi, in a call too");
+    static const u8 mic[] = { 0x08, 0x07, 0x2a, 0x0b, 0x08, 0x01, 0x12, 0x07, 0x08, 0x80, 0x7d, 0x10, 0x10, 0x18, 0x01 };
+    Check(Has(s_b, mic, sizeof(mic)), "discovery: the microphone 16 kHz mono");
+    static const u8 sensor[] = { 0x08, 0x02, 0x12, 0x08, 0x0a, 0x02, 0x08, 0x0d, 0x0a, 0x02, 0x08, 0x0a };
+    Check(Has(s_b, sensor, sizeof(sensor)), "discovery: sensors driving status, night");
+    static const u8 touch[] = { 0x08, 0x01, 0x22, 0x08, 0x12, 0x06, 0x08, 0xa0, 0x06, 0x10, 0xe0, 0x03 };
+    Check(Has(s_b, touch, sizeof(touch)), "discovery: the touch screen 800 x 480");
+    static const u8 name[] = { 0x12, 0x09, 'V', 'e', 's', 't', 'a', 'H', 'o', 'm', 'e' };
+    static const u8 lhd[] = { 0x30, 0x01 };
+    Check(Has(s_b, name, sizeof(name)) && Has(s_b, lhd, 2), "discovery: the unit's name, left-hand drive");
+    Check(Is(s_b, "00060a1408041a10080110031a080880f7021010180228010a1308051a0f080110011a0708807d1010180128010a1308061a"
+                  "0f080110021a0708807d1010180128010a0f08072a0b0801120708807d101018010a0c080212080a02080d0a02080a0a15"
+                  "08031a110803220b0801100118002000288c0128010a0c08012208120608a00610e00312095665737461486f6d651a0556"
+                  "657374612204323032302a013030013a095665737461486f6d65420956657374614175746f4a01315203302e3158006000"),
+          "discovery: byte for byte what the bench sent (the phone answered it with its video)");
+    u8 small[20];
+    AaBuf b;
+    AaInit(&b, small, sizeof(small));
+    AaDiscoveryResponse(&b, "VestaHome");
+    Check(b.bad && b.n <= (int)sizeof(small), "discovery: no room - bad, nothing past the room");
+}
+
+static u8 s_big[70000];
+
+static void TestEdges()   // the rooms and lengths at their very ends
+{
+    AaBuf b;
+    u8 two[2];
+    AaInit(&b, two, 2);
+    AaBytes(&b, "ab", 2);
+    Check(!b.bad && b.n == 2, "buf: exactly the room - written");
+    AaBytes(&b, "c", 1);
+    Check(b.bad && b.n == 2, "buf: a byte more - bad, nothing written");
+    int m = PbBegin(Fresh(), 1);
+    static const u8 pad[125] = { 0 };
+    PbBytes(&s_b, 2, pad, 125);   // 1 + 1 + 125 = 127: one length byte
+    PbEnd(&s_b, m);
+    Check(!s_b.bad && s_b.n == 1 + 1 + 127 && s_b.p[1] == 127 && s_b.p[2] == 0x12 && s_b.p[3] == 125,
+          "sub: 127 bytes - its length in one byte");
+    AaInit(&b, s_big, sizeof(s_big));
+    m = PbBegin(&b, 1);
+    PbBytes(&b, 2, s_big + 40000, 20000);   // 1 + 3 + 20000 = 20004: three length bytes
+    PbEnd(&b, m);
+    Check(!b.bad && b.n == 1 + 3 + 20004 && b.p[1] == 0xa4 && b.p[2] == 0x9c && b.p[3] == 0x01 && b.p[4] == 0x12,
+          "sub: 20004 bytes - its length in three bytes");
+    u8 room[6];
+    AaInit(&b, room, 6);
+    m = PbBegin(&b, 1);
+    PbUint(&b, 1, 1);
+    PbUint(&b, 2, 1);
+    PbEnd(&b, m);
+    Check(!b.bad && b.n == 6 && room[1] == 4, "sub: its length byte exactly fits - written");
+    AaInit(&b, room, 5);
+    m = PbBegin(&b, 1);
+    PbUint(&b, 1, 1);
+    PbUint(&b, 2, 1);
+    PbEnd(&b, m);
+    Check(b.bad, "sub: no room for its length byte - bad");
+    PbField f;
+    int at = 0;
+    static const u8 v128[] = { 0x08, 0x80, 0x01 };
+    Check(PbNext(v128, 3, &at, &f) && f.v == 128 && at == 3, "read: 80 01 is 128 (0x80 goes on)");
+    static const u8 cutEnd[] = { 0x08, 0x96, 0x01 };   // n = 2: the 01 past the end
+    at = 0;
+    Check(!PbNext(cutEnd, 2, &at, &f), "read: a varint cut at n - broken, nothing read past it");
+    static const u8 group[] = { 0x0b, 0x00 };
+    at = 0;
+    Check(!PbNext(group, 2, &at, &f), "read: wire type 3 - unknown, broken");
+    static const u8 noLen[] = { 0x12 };
+    at = 0;
+    Check(!PbNext(noLen, 1, &at, &f), "read: bytes without their length - broken");
+    static const u8 bytesV[] = { 0x08, 0x05, 0x12, 0x01, 'x' };
+    at = 0;
+    Check(PbNext(bytesV, 5, &at, &f) && PbNext(bytesV, 5, &at, &f) && f.v == 0 && f.len == 1,
+          "read: a bytes field after a varint - its v 0");
+    AaFrame fr;
+    static const u8 empty[] = { 2, 3, 0, 0 };
+    Check(AaParse(empty, 4, &fr) == 4 && fr.len == 0 && fr.channel == 2, "parse: a frame of its header only");
+    s_big[0] = 1;
+    s_big[1] = 3;
+    s_big[2] = 0x01;
+    s_big[3] = 0x2c;   // 300
+    Check(AaParse(s_big, 304, &fr) == 304 && fr.len == 300, "parse: a length past 255");
+    static const u8 total[] = { 3, 1, 0, 1, 0x01, 0x02, 0x03, 0x04, 'q' };
+    Check(AaParse(total, sizeof(total), &fr) == 9 && fr.total == 0x01020304, "parse: the whole length's 4 bytes");
+    static const u8 pl[] = { 'a', 'b' };
+    u8 out[6];
+    Check(AaFrameWhole(out, 6, 1, 0, pl, 2) == 6, "frame: exactly the room - made");
+    Check(AaFrameWhole(s_big, sizeof(s_big), 1, 0, s_big + 4, 0xFFFF) == 0xFFFF + 4 && s_big[2] == 0xFF &&
+          s_big[3] == 0xFF, "frame: the longest payload, 0xFFFF");
+    Check(AaFrameWhole(s_big, sizeof(s_big), 1, 0, s_big + 4, 0x10000) == 0, "frame: longer than 0xFFFF - 0");
+}
+
+int main()
+{
+    TestEdges();
+    TestPb();
+    TestRead();
+    TestFrames();
+    TestMessages();
+    TestDiscovery();
+    printf("test_aaproto: %d checks, %d failed\n", s_checks, s_failed);
+    return s_failed;
+}
