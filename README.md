@@ -1,0 +1,2 @@
+# VestaAuto
+Plugin for VestaHome
