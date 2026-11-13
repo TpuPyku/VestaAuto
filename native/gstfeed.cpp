@@ -148,6 +148,13 @@ static void OmxWhy()
 static void InitOmx()   // as CSRMedia: without it, no picture
 {
     wchar_t path[MAX_PATH];
+    // The plugin's loader opens the OMX core by its bare name (g_module_open("omx_core.dll"), libgstomxdecoder.dll
+    // 0x10001924): CE looks for it beside the exe and in \Windows only - not in navigation\app, where it is (the
+    // stock player lives there). Loaded first by its path, the bare name finds it loaded (HU 2026-11-13: "OMX не
+    // поднялся", while OMX_Init itself returned 0).
+    _snwprintf(path, MAX_PATH, L"%somx_core.dll", kGstDir);
+    if (!LoadLibrary(path) && s_log)
+        s_log(L"gst: LoadLibrary %s: ошибка %u", path, (unsigned)GetLastError());
     _snwprintf(path, MAX_PATH, L"%slibgstomxdecoder.dll", kGstDir);
     HMODULE omx = LoadLibrary(path);
     typedef int (*OmxInit)(void);
