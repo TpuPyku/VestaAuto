@@ -125,6 +125,26 @@ static bool Bind(HMODULE* mods)
     return ok;
 }
 
+// The OMX core refused (HU 2026-11-13: "не поднялся" - the video in software, CPU 100 %, ~25 frames a second): why -
+// OMX_Init's own error code (0x80001000 no resources, 0x8000101A? the hardware busy...), the memory free then.
+static void OmxWhy()
+{
+    MEMORYSTATUS m;
+    m.dwLength = sizeof(m);
+    GlobalMemoryStatus(&m);
+    wchar_t path[MAX_PATH], s[160];
+    _snwprintf(path, MAX_PATH, L"%somx_core.dll", kGstDir);
+    HMODULE core = LoadLibrary(path);
+    typedef unsigned long (*OmxInitFn)(void);
+    OmxInitFn init = core ? (OmxInitFn)PROC(core, "OMX_Init") : NULL;
+    unsigned long err = init ? init() : 0xFFFFFFFF;
+    _snwprintf(s, 160, L"OMX_Init -> 0x%08lX (0: OK now), omx_core %s, error %u; RAM free %lu KB, process %lu KB",
+               err, core ? L"loaded" : L"NOT loaded", (unsigned)GetLastError(), m.dwAvailPhys / 1024,
+               m.dwAvailVirtual / 1024);
+    s[159] = 0;
+    Log(L"gst: %s", s);
+}
+
 static void InitOmx()   // as CSRMedia: without it, no picture
 {
     wchar_t path[MAX_PATH];
@@ -134,6 +154,8 @@ static void InitOmx()   // as CSRMedia: without it, no picture
     OmxInit oi = omx ? (OmxInit)PROC(omx, "plugin_init_omx") : NULL;
     int r = oi ? (oi() ? 1 : 0) : -1;
     Log(L"gst: OMX (аппаратный декодер) %s", r > 0 ? L"готов" : r == 0 ? L"не поднялся" : L"нет plugin_init_omx");
+    if (r == 0)
+        OmxWhy();
 }
 
 static bool LoadAll()   // the libraries, their functions, gst_init, the OMX core
