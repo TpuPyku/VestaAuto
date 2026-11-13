@@ -76,3 +76,4 @@ media/
 !VestaAuto/VestaAuto.exe
 # the head unit certificate and key (tools/get_cert.py takes them from aasdk)
 tools/hu_*.pem
+tools/phone.h264

@@ -9,6 +9,7 @@ Needs: pip install pyusb libusb-package; the phone with "USB debugging" or any U
 import collections
 import os
 import ssl
+import struct
 import sys
 import time
 
@@ -17,7 +18,9 @@ import usb.backend.libusb1
 import usb.core
 import usb.util
 
+import aamsg
 import aap
+import pb
 
 GOOGLE, ACCESSORY = 0x18D1, (0x2D00, 0x2D01)
 AOA_PROTOCOL, AOA_STRING, AOA_START = 51, 52, 53
@@ -102,7 +105,7 @@ def main():
         return
     tls = handshake(ep_in, ep_out, buf)
     if tls:
-        listen(ep_in, buf, tls)
+        Session(ep_in, ep_out, buf, tls).run()
 
 
 def tls_client():
@@ -155,22 +158,108 @@ def decrypt(tls, data):
             return bytes(plain)
 
 
-def listen(ep_in, buf, tls, seconds=8):
-    """The phone's messages after the handshake (decrypted), printed for a while."""
-    joiner, end = aap.Joiner(), time.time() + seconds
-    while time.time() < end:
-        try:
-            whole = joiner.add(read_frame(ep_in, buf, timeout=2000))
-        except usb.core.USBTimeoutError:
-            continue
-        if not whole:
-            continue
-        first, data = whole
-        if first.encrypted:
-            data = decrypt(tls, data)
-        mid, body = aap.message(data)
-        print('phone: channel %d, %s, message %s, %d bytes: %s' % (first.channel, 'encrypted' if first.encrypted
-              else 'plain', mid, len(body), body[:64].hex()))
+class Session(object):
+    """After the handshake: the phone's messages answered as a head unit does - the services offered (video,
+    touch, sensors), each channel opened, the video set up and focused; its frames to phone.h264, each acknowledged."""
+
+    def __init__(self, ep_in, ep_out, buf, tls):
+        self.ep_in, self.ep_out, self.buf, self.tls = ep_in, ep_out, buf, tls
+        self.session, self.frames, self.bytes, self.t0 = 0, 0, 0, None
+        self.audio_session = {}
+        self.video = open(os.path.join(HERE, 'phone.h264'), 'wb')
+
+    def send(self, ch, msg, control=False):
+        self.tls.obj.write(msg)
+        self.ep_out.write(aap.frame(ch, self.tls.out.read(), control=control, encrypted=True), timeout=3000)
+
+    def control(self, mid, body):
+        if mid == aamsg.DISCOVERY_REQUEST:
+            info = dict((f, v) for f, v in pb.read(body) if f in (4, 5))
+            print('phone: %s / %s - offering video 800x480, touch, sensors' % (info.get(4, b'').decode(),
+                                                                                 info.get(5, b'').decode()))
+            chans = [aamsg.audio_channel(4, 3, 48000, 2), aamsg.audio_channel(5, 1, 16000, 1),
+                     aamsg.audio_channel(6, 2, 16000, 1), aamsg.mic_channel(7), aamsg.sensor_channel(aamsg.SENSOR),
+                     aamsg.video_channel(aamsg.VIDEO), aamsg.input_channel(aamsg.INPUT)]   # (OpenAuto's set)
+            self.send(0, aamsg.discovery_response(chans, 'VestaHome'))
+        elif mid == aamsg.PING_REQUEST:
+            self.send(0, aamsg.ping_response(body))
+        elif mid == aamsg.AUDIO_FOCUS_REQUEST:
+            self.send(0, aamsg.audio_focus_response(dict(pb.read(body)).get(1, 1)))
+        elif mid == aamsg.NAV_FOCUS_REQUEST:
+            self.send(0, aamsg.nav_focus_response())
+        else:
+            print('phone: control message %#x %s' % (mid, body[:32].hex()))
+
+    def video_msg(self, mid, body):
+        if mid == aamsg.SETUP_REQUEST:
+            self.send(aamsg.VIDEO, aamsg.setup_response())
+            self.send(aamsg.VIDEO, aamsg.video_focus())
+            print('video: set up, focus given')
+        elif mid == aamsg.START:
+            self.session = dict(pb.read(body)).get(1, 0)
+            print('video: started, session %d' % self.session)
+        elif mid in (aamsg.MEDIA_TS, aamsg.MEDIA):
+            data = body[8:] if mid == aamsg.MEDIA_TS else body
+            self.video.write(data)
+            self.frames += 1
+            self.bytes += len(data)
+            self.t0 = self.t0 or time.time()
+            self.send(aamsg.VIDEO, aamsg.media_ack(self.session))
+        elif mid == aamsg.VIDEO_FOCUS_REQUEST:
+            self.send(aamsg.VIDEO, aamsg.video_focus())
+        else:
+            print('video: message %#x %s' % (mid, body[:32].hex()))
+
+    def audio_msg(self, ch, mid, body):   # sound set up and acknowledged, not played (the bench)
+        if mid == aamsg.SETUP_REQUEST:
+            self.send(ch, aamsg.setup_response())
+        elif mid == aamsg.START:
+            self.audio_session[ch] = dict(pb.read(body)).get(1, 0)
+            print('audio %d: started' % ch)
+        elif mid in (aamsg.MEDIA_TS, aamsg.MEDIA):
+            self.send(ch, aamsg.media_ack(self.audio_session.get(ch, 0)))
+
+    def sensor_msg(self, mid, body):
+        if mid == aamsg.SENSOR_START_REQUEST:
+            kind = dict(pb.read(body)).get(1)
+            self.send(aamsg.SENSOR, aamsg.sensor_start_response())
+            self.send(aamsg.SENSOR, aamsg.driving_status() if kind == aamsg.DRIVING_STATUS else aamsg.night(False))
+            print('sensor %s started' % kind)
+
+    def one(self, first, data):
+        mid, body = aap.message(decrypt(self.tls, data) if first.encrypted else data)
+        if mid == aamsg.OPEN_REQUEST:   # (each service's channel, a control-kind message)
+            self.send(first.channel, aamsg.channel_open_response(), control=True)
+            print('channel %d opened' % first.channel)
+        elif first.channel == 0:
+            self.control(mid, body)
+        elif first.channel == aamsg.VIDEO:
+            self.video_msg(mid, body)
+        elif first.channel == aamsg.SENSOR:
+            self.sensor_msg(mid, body)
+        elif first.channel == aamsg.INPUT and mid == 0x8002:   # key binding: OK
+            self.send(aamsg.INPUT, struct.pack('>H', 0x8003) + pb.uint(1, 0))
+        elif first.channel in (4, 5, 6):
+            self.audio_msg(first.channel, mid, body)
+        elif first.channel == 7 and mid == 0x8005:   # the microphone opened (or closed): OK, nothing sent yet
+            self.send(7, struct.pack('>H', 0x8006) + pb.uint(1, 0) + pb.uint(2, 0))
+            print('microphone: %s' % dict(pb.read(body)))
+        else:
+            print('channel %d: message %#x %s' % (first.channel, mid, body[:32].hex()))
+
+    def run(self, seconds=20):
+        joiner, end = aap.Joiner(), time.time() + seconds
+        while time.time() < end:
+            try:
+                whole = joiner.add(read_frame(self.ep_in, self.buf, timeout=1000))
+            except usb.core.USBTimeoutError:
+                continue
+            if whole:
+                self.one(*whole)
+        self.video.close()
+        took = time.time() - self.t0 if self.t0 else 0
+        print('video: %d frames, %d KB in %.1f s (%.1f frames a second) -> phone.h264' % (
+            self.frames, self.bytes // 1024, took, self.frames / took if took else 0))
 
 
 if __name__ == '__main__':
