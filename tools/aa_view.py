@@ -3,10 +3,12 @@ mouse as the finger - press, drag, release go to the phone as touches. The H.264
 
     python aa_view.py        (re-plug the phone's cable before each run: its session lives until then)
 """
+import os
 import subprocess
 import threading
 import time
 import tkinter
+import traceback
 
 import aa_bench
 import aamsg
@@ -18,9 +20,30 @@ FFMPEG = ['ffmpeg', '-v', 'error', '-threads', '1', '-probesize', '32', '-analyz
           '-i', '-', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
 
 
+LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'aa_view.log')
+
+
+def log(text):
+    with open(LOG, 'a', encoding='utf-8') as f:
+        f.write('%s %s\n' % (time.strftime('%H:%M:%S'), text))
+
+
+def guarded(name, fn, *args, **kwargs):
+    """A thread's work: its end (and a fall, with the traceback) in the log."""
+    def run():
+        try:
+            fn(*args, **kwargs)
+            log('%s: ended' % name)
+        except Exception:
+            log('%s: FELL\n%s' % (name, traceback.format_exc()))
+    return threading.Thread(target=run, daemon=True)
+
+
 class View(object):
     def __init__(self, session_args):
-        self.ff = subprocess.Popen(FFMPEG, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.fferr = open(LOG + '.ffmpeg', 'wb')
+        self.ff = subprocess.Popen(FFMPEG, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.fferr)
+        self.decoded_n, self.touches = 0, 0
         self.session = aa_bench.Session(*session_args, video=self.ff.stdin)
         self.root = tkinter.Tk()
         self.root.title('VestaAuto - Android Auto (bench)')
@@ -37,6 +60,7 @@ class View(object):
     def touch(self, e, action):
         x, y = min(max(e.x, 0), W - 1), min(max(e.y, 0), H - 1)
         self.session.send(aamsg.INPUT, aamsg.touch(x, y, action, int(time.time() * 1e6)))
+        self.touches += 1
         if action != aamsg.DRAG:
             print('touch %s at %d, %d' % ('press' if action == aamsg.PRESS else 'release', x, y))
 
@@ -45,8 +69,19 @@ class View(object):
         while True:
             data = self.ff.stdout.read(size)
             if len(data) < size:
+                log('ffmpeg: its output ended (%d bytes)' % len(data))
                 return
             self.frame = data
+            self.decoded_n += 1
+
+    def stats(self):   # every 5 s: where the frames stop, if they do
+        last = (-1, -1, -1)
+        while True:
+            time.sleep(5)
+            now = (self.session.frames, self.decoded_n, self.shown)
+            log('phone %d, decoded %d, shown %d, touches %d%s' % (now + (self.touches, '' if now != last else
+                                                                         ' - NOTHING MOVED')))
+            last = now
 
     def paint(self):
         if self.frame:
@@ -56,12 +91,15 @@ class View(object):
         self.root.after(15, self.paint)
 
     def close(self):
+        log('closed: phone %d, decoded %d, shown %d' % (self.session.frames, self.decoded_n, self.shown))
         print('video: %d frames from the phone, %d shown' % (self.session.frames, self.shown))
         self.root.destroy()
 
     def run(self):
-        threading.Thread(target=self.session.run, kwargs={'seconds': 3600}, daemon=True).start()
-        threading.Thread(target=self.decoded, daemon=True).start()
+        log('=== aa_view started')
+        guarded('session', self.session.run, seconds=3600).start()
+        guarded('decoder', self.decoded).start()
+        guarded('stats', self.stats).start()
         self.paint()
         self.root.mainloop()
 
