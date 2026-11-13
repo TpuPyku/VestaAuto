@@ -237,8 +237,8 @@ class Session(object):
             self.send(aamsg.SENSOR, aamsg.driving_status() if kind == aamsg.DRIVING_STATUS else aamsg.night(False))
             print('sensor %s started' % kind)
 
-    def one(self, first, data):
-        mid, body = aap.message(decrypt(self.tls, data) if first.encrypted else data)
+    def one(self, first, data):   # data: plain already (each frame decrypted as it came - read_plain)
+        mid, body = aap.message(data)
         if mid == aamsg.OPEN_REQUEST:   # (each service's channel, a control-kind message)
             self.send(first.channel, aamsg.channel_open_response(), control=True)
             print('channel %d opened' % first.channel)
@@ -258,11 +258,22 @@ class Session(object):
         else:
             print('channel %d: message %#x %s' % (first.channel, mid, body[:32].hex()))
 
+    def read_plain(self):
+        """The next frame, its payload decrypted at once: TLS is one stream of numbered records, so the frames go
+        through it in the order they came - a message's parts joined after (2026-11-13: joined first, a big video
+        frame's parts with another channel's frame between them broke the MAC). Under the lock the sends take too:
+        one TLS object, the reading thread and the window's touches."""
+        f = read_frame(self.ep_in, self.buf, timeout=1000)
+        if f.encrypted:
+            with self.lock:
+                f = f._replace(payload=decrypt(self.tls, f.payload))
+        return f
+
     def run(self, seconds=20):
         joiner, end = aap.Joiner(), time.time() + seconds
         while time.time() < end:
             try:
-                whole = joiner.add(read_frame(self.ep_in, self.buf, timeout=1000))
+                whole = joiner.add(self.read_plain())
             except usb.core.USBTimeoutError:
                 continue
             if whole:
