@@ -101,3 +101,13 @@ def audio_focus_response(focus_type):
 
 def nav_focus_response():
     return _msg(NAV_FOCUS_RESPONSE, pb.uint(1, 2))
+
+
+INPUT_EVENT, PRESS, RELEASE, DRAG = 0x8001, 0, 1, 2
+
+
+def touch(x, y, action, us):
+    """A touch on the screen (one finger) at x, y: PRESS / DRAG / RELEASE; us - its time in microseconds."""
+    loc = pb.uint(1, x) + pb.uint(2, y) + pb.uint(3, 0)
+    ev = pb.sub(1, loc) + pb.uint(2, 0) + pb.uint(3, action)
+    return _msg(INPUT_EVENT, pb.uint(1, us) + pb.sub(3, ev))

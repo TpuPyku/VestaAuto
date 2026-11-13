@@ -11,6 +11,7 @@ import os
 import ssl
 import struct
 import sys
+import threading
 import time
 
 import libusb_package
@@ -84,6 +85,14 @@ def read_frame(ep_in, buf, timeout=3000):
 
 
 def main():
+    link = connect()
+    if link:
+        Session(*link).run()
+
+
+def connect():
+    """The phone found (switched to accessory mode), the version agreed, TLS done: (ep_in, ep_out, buf, tls), None -
+    the phone said no."""
     d = accessory() or switch()
     if not d:
         sys.exit('no phone answering AOA (USB cable, unlocked phone?)')
@@ -102,10 +111,9 @@ def main():
     v = aap.version_response(f.payload)
     print('phone: protocol %d.%d, status %d (0 - versions match)' % v if v else 'not a version response')
     if not v or v[2]:
-        return
+        return None
     tls = handshake(ep_in, ep_out, buf)
-    if tls:
-        Session(ep_in, ep_out, buf, tls).run()
+    return (ep_in, ep_out, buf, tls) if tls else None
 
 
 def tls_client():
@@ -162,15 +170,17 @@ class Session(object):
     """After the handshake: the phone's messages answered as a head unit does - the services offered (video,
     touch, sensors), each channel opened, the video set up and focused; its frames to phone.h264, each acknowledged."""
 
-    def __init__(self, ep_in, ep_out, buf, tls):
+    def __init__(self, ep_in, ep_out, buf, tls, video=None):
         self.ep_in, self.ep_out, self.buf, self.tls = ep_in, ep_out, buf, tls
         self.session, self.frames, self.bytes, self.t0 = 0, 0, 0, None
         self.audio_session = {}
-        self.video = open(os.path.join(HERE, 'phone.h264'), 'wb')
+        self.video = video or open(os.path.join(HERE, 'phone.h264'), 'wb')   # (aa_view: ffmpeg's input)
+        self.lock = threading.Lock()   # (the reading thread's acks, the viewer's touches)
 
     def send(self, ch, msg, control=False):
-        self.tls.obj.write(msg)
-        self.ep_out.write(aap.frame(ch, self.tls.out.read(), control=control, encrypted=True), timeout=3000)
+        with self.lock:
+            self.tls.obj.write(msg)
+            self.ep_out.write(aap.frame(ch, self.tls.out.read(), control=control, encrypted=True), timeout=3000)
 
     def control(self, mid, body):
         if mid == aamsg.DISCOVERY_REQUEST:
@@ -201,6 +211,7 @@ class Session(object):
         elif mid in (aamsg.MEDIA_TS, aamsg.MEDIA):
             data = body[8:] if mid == aamsg.MEDIA_TS else body
             self.video.write(data)
+            self.video.flush()   # (a pipe: at once)
             self.frames += 1
             self.bytes += len(data)
             self.t0 = self.t0 or time.time()

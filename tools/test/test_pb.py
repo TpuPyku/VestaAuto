@@ -79,6 +79,13 @@ class Messages(unittest.TestCase):
         self.assertEqual(aamsg.audio_focus_response(2), b'\x00\x13\x08\x02')               # transient
         self.assertEqual(aamsg.nav_focus_response(), b'\x00\x0e\x08\x02')
 
+    def test_touch(self):
+        # InputEventIndication {1: time us, 3: TouchEvent {1: TouchLocation {x, y, pointer 0}, 2: 0, 3: action}}
+        loc = b'\x08\xa4\x03\x10\xc8\x01\x18\x00'   # 420, 200
+        ev = b'\x0a' + bytes([len(loc)]) + loc + b'\x10\x00\x18\x01'   # release
+        self.assertEqual(aamsg.touch(420, 200, aamsg.RELEASE, 5),
+                         b'\x80\x01\x08\x05\x1a' + bytes([len(ev)]) + ev)
+
 
 if __name__ == '__main__':
     unittest.main()
