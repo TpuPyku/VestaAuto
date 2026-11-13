@@ -41,6 +41,7 @@ if errorlevel 1 goto fail
 echo === x86 tests
 call .\test_h264au.bat || goto fail
 call .\test_aaproto.bat || goto fail
+call .\test_aatls.bat || goto fail
 echo === OK
 exit /b 0
 :fail
