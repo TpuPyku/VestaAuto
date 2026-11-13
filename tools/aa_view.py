@@ -12,8 +12,10 @@ import aa_bench
 import aamsg
 
 W, H = 800, 480
-FFMPEG = ['ffmpeg', '-v', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay', '-probesize', '32',
-          '-analyzeduration', '0', '-f', 'h264', '-i', '-', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
+# One decoding thread: frame threads held 10+ frames back (the window stayed black); with "-fflags nobuffer" not
+# one frame came out at all. One thread: 3-4 frames behind, ~0.2 s at the phone's ~18 a second (2026-11-13).
+FFMPEG = ['ffmpeg', '-v', 'error', '-threads', '1', '-probesize', '32', '-analyzeduration', '0', '-f', 'h264',
+          '-i', '-', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
 
 
 class View(object):
