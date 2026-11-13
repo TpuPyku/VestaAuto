@@ -4,6 +4,7 @@ mouse as the finger - press, drag, release go to the phone as touches. The H.264
     python aa_view.py        (re-plug the phone's cable before each run: its session lives until then)
 """
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -39,12 +40,41 @@ def guarded(name, fn, *args, **kwargs):
     return threading.Thread(target=run, daemon=True)
 
 
+class Pcm(object):
+    """A sound channel's player: ffplay on raw 16-bit PCM; fed by its own thread from a short queue, so a slow
+    player never holds the session (the video) - when full, the newest piece is dropped."""
+
+    def __init__(self, ch, rate, channels, err):
+        self.ch, self.dropped = ch, 0
+        self.p = subprocess.Popen(['ffplay', '-nodisp', '-loglevel', 'error', '-probesize', '32', '-analyzeduration',
+                                   '0', '-f', 's16le', '-ar', str(rate), '-ch_layout', 'stereo' if channels == 2 else
+                                   'mono', '-i', '-'], stdin=subprocess.PIPE, stderr=err)
+        self.q = queue.Queue(maxsize=64)
+        guarded('sound %d' % ch, self.pump).start()
+
+    def put(self, pcm):
+        try:
+            self.q.put_nowait(pcm)
+        except queue.Full:
+            self.dropped += 1
+
+    def pump(self):
+        while True:
+            self.p.stdin.write(self.q.get())
+            self.p.stdin.flush()
+
+    def close(self):
+        self.p.kill()
+
+
 class View(object):
     def __init__(self, session_args):
         self.fferr = open(LOG + '.ffmpeg', 'wb')
         self.ff = subprocess.Popen(FFMPEG, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.fferr)
+        self.sound = {4: Pcm(4, 48000, 2, self.fferr), 5: Pcm(5, 16000, 1, self.fferr),
+                      6: Pcm(6, 16000, 1, self.fferr)}   # media, guidance, system (as offered)
         self.decoded_n, self.touches = 0, 0
-        self.session = aa_bench.Session(*session_args, video=self.ff.stdin)
+        self.session = aa_bench.Session(*session_args, video=self.ff.stdin, audio=self.sound)
         self.root = tkinter.Tk()
         self.root.title('VestaAuto - Android Auto (bench)')
         self.canvas = tkinter.Canvas(self.root, width=W, height=H, bg='black', highlightthickness=0, cursor='hand2')
@@ -91,7 +121,10 @@ class View(object):
         self.root.after(15, self.paint)
 
     def close(self):
-        log('closed: phone %d, decoded %d, shown %d' % (self.session.frames, self.decoded_n, self.shown))
+        log('closed: phone %d, decoded %d, shown %d; sound dropped %s' % (self.session.frames, self.decoded_n,
+            self.shown, dict((c, p.dropped) for c, p in self.sound.items())))
+        for p in self.sound.values():
+            p.close()
         print('video: %d frames from the phone, %d shown' % (self.session.frames, self.shown))
         self.root.destroy()
 

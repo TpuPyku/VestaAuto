@@ -170,10 +170,11 @@ class Session(object):
     """After the handshake: the phone's messages answered as a head unit does - the services offered (video,
     touch, sensors), each channel opened, the video set up and focused; its frames to phone.h264, each acknowledged."""
 
-    def __init__(self, ep_in, ep_out, buf, tls, video=None):
+    def __init__(self, ep_in, ep_out, buf, tls, video=None, audio=None):
         self.ep_in, self.ep_out, self.buf, self.tls = ep_in, ep_out, buf, tls
         self.session, self.frames, self.bytes, self.t0 = 0, 0, 0, None
         self.audio_session = {}
+        self.audio = audio or {}   # channel -> a player with put(pcm) (aa_view: ffplay)
         self.video = video or open(os.path.join(HERE, 'phone.h264'), 'wb')   # (aa_view: ffmpeg's input)
         self.lock = threading.Lock()   # (the reading thread's acks, the viewer's touches)
 
@@ -221,13 +222,15 @@ class Session(object):
         else:
             print('video: message %#x %s' % (mid, body[:32].hex()))
 
-    def audio_msg(self, ch, mid, body):   # sound set up and acknowledged, not played (the bench)
+    def audio_msg(self, ch, mid, body):   # sound: set up, its PCM to the channel's player (if any), acknowledged
         if mid == aamsg.SETUP_REQUEST:
             self.send(ch, aamsg.setup_response())
         elif mid == aamsg.START:
             self.audio_session[ch] = dict(pb.read(body)).get(1, 0)
             print('audio %d: started' % ch)
         elif mid in (aamsg.MEDIA_TS, aamsg.MEDIA):
+            if ch in self.audio:
+                self.audio[ch].put(body[8:] if mid == aamsg.MEDIA_TS else body)
             self.send(ch, aamsg.media_ack(self.audio_session.get(ch, 0)))
 
     def sensor_msg(self, mid, body):

@@ -1,7 +1,0 @@
-[vost#0:0/rawvideo @ 000001817d405880] Error submitting a packet to the muxer: Invalid argument
-    Last message repeated 1 times
-[out#0/rawvideo @ 000001817b2a4200] Error muxing a packet
-[out#0/rawvideo @ 000001817b2a4200] Task finished with error code: -22 (Invalid argument)
-[out#0/rawvideo @ 000001817b2a4200] Terminating thread with return code -22 (Invalid argument)
-[out#0/rawvideo @ 000001817b2a4200] Error writing trailer: Invalid argument
-[out#0/rawvideo @ 000001817b2a4200] Error closing file: Invalid argument
