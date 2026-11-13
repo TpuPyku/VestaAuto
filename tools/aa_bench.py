@@ -42,7 +42,7 @@ def aoa_version(d):
     try:
         r = d.ctrl_transfer(0xC0, AOA_PROTOCOL, 0, 0, 2, timeout=1000)
         return r[0] | r[1] << 8
-    except usb.core.USBError:
+    except (usb.core.USBError, NotImplementedError):   # (NotImplementedError: Windows' own driver holds it - MTP)
         return 0
 
 
@@ -95,7 +95,8 @@ def connect():
     the phone said no."""
     d = accessory() or switch()
     if not d:
-        sys.exit('no phone answering AOA (USB cable, unlocked phone?)')
+        sys.exit('no phone answering AOA. A phone seen only as "transfer files" (MTP) cannot be reached from the PC:'
+                 ' turn on "USB debugging" on it (its ADB driver is WinUSB), or WinUSB on it with Zadig')
     print('accessory %04x:%04x' % (d.idVendor, d.idProduct))
     try:
         intf, ep_in, ep_out = endpoints(d)
