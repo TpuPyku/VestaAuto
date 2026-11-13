@@ -66,3 +66,11 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# VestaAuto: VS2005 build output, the PC test build, the test video (native/make_media.py); the add-on exe for the
+# unit is kept (Tests take it from here)
+obj/
+__pycache__/
+*PC.exe
+media/
+!VestaAuto/VestaAuto.exe
