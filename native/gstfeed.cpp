@@ -145,16 +145,48 @@ static void OmxWhy()
     Log(L"gst: %s", s);
 }
 
-static void InitOmx()   // as CSRMedia: without it, no picture
+// The plugin's loader opens the OMX core by its bare name (g_module_open("omx_core.dll"), libgstomxdecoder.dll
+// 0x10001924): CE looks for it beside the exe and in \Windows only - not in navigation\app, where it is (the stock
+// player lives there). Loaded first by its path, the bare name finds it loaded. Before gst_init (HU 2026-11-14,
+// VestaAuto 0.3: OMX up after it, but 'no element "omxdecoder"' - gst_init's registry scan runs the plugin's
+// plugin_init, which needs the core: it failed then and the element was never registered).
+static void PreloadOmxCore()
 {
     wchar_t path[MAX_PATH];
-    // The plugin's loader opens the OMX core by its bare name (g_module_open("omx_core.dll"), libgstomxdecoder.dll
-    // 0x10001924): CE looks for it beside the exe and in \Windows only - not in navigation\app, where it is (the
-    // stock player lives there). Loaded first by its path, the bare name finds it loaded (HU 2026-11-13: "OMX не
-    // поднялся", while OMX_Init itself returned 0).
     _snwprintf(path, MAX_PATH, L"%somx_core.dll", kGstDir);
     if (!LoadLibrary(path) && s_log)
         s_log(L"gst: LoadLibrary %s: ошибка %u", path, (unsigned)GetLastError());
+}
+
+// The hardware decoder's element registered? If not, its plugin file loaded by hand (gst_plugin_load_file runs its
+// plugin_init again, the core loaded now) - logged either way.
+static void OmxElement(HMODULE gst)
+{
+    typedef void* (*FindFn)(const char*);
+    typedef void* (*LoadFileFn)(const char*, void**);
+    FindFn find = (FindFn)PROC(gst, "gst_element_factory_find");
+    LoadFileFn loadFile = (LoadFileFn)PROC(gst, "gst_plugin_load_file");
+    void* f = find ? find("omxdecoder") : NULL;
+    bool loaded = false;
+    if (!f && loadFile) {
+        char file[MAX_PATH];
+        WideCharToMultiByte(CP_ACP, 0, kGstDir, -1, file, MAX_PATH - 32, NULL, NULL);
+        strcat(file, "libgstomxdecoder.dll");
+        void* plugin = loadFile(file, NULL);
+        loaded = plugin != NULL;
+        if (plugin)
+            G.unref(plugin);
+        f = find ? find("omxdecoder") : NULL;
+    }
+    Log(L"gst: элемент omxdecoder %s", f ? (loaded ? L"есть (файл загружен вручную)" : L"есть")
+        : !find ? L"не проверить (нет gst_element_factory_find)" : L"нет — видео программное (ЦП 100 %)");
+    if (f)
+        G.unref(f);
+}
+
+static void InitOmx()   // as CSRMedia: without it, no picture
+{
+    wchar_t path[MAX_PATH];
     _snwprintf(path, MAX_PATH, L"%slibgstomxdecoder.dll", kGstDir);
     HMODULE omx = LoadLibrary(path);
     typedef int (*OmxInit)(void);
@@ -180,8 +212,10 @@ static bool LoadAll()   // the libraries, their functions, gst_init, the OMX cor
     DWORD t0 = GetTickCount();
     if (G.sliceConfig)
         G.sliceConfig(1, 1, 0);   // G_SLICE_CONFIG_ALWAYS_MALLOC
+    PreloadOmxCore();
     G.init(NULL, NULL);
     InitOmx();
+    OmxElement(mods[kGst]);
     if (s_log)
         s_log(L"gst: готов за %u мс", (unsigned)(GetTickCount() - t0));
     return true;

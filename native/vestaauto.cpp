@@ -9,13 +9,13 @@
 #include "vlogdir.h"
 #include "gstfeed.h"
 
-static const wchar_t* kVer = L"0.3";
+static const wchar_t* kVer = L"0.4";
 enum { TIMER_STATS = 2, kFindMs = 3000, kStatsMs = 2000, kVideoH = 400, kBarY = 400 };
 enum { kButtons = 6 };
 static const wchar_t* kLabels[kButtons] = { L"Файл", L"Поток", L"Вручную", L"avcC", L"Стоп", L"Назад" };
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.3", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.4", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Выберите режим: Файл — mp4 как плеер VestaHome; Поток / Вручную / avcC — кадры по одному";
 static int     s_mode = -1;
@@ -53,7 +53,7 @@ static void Log(const wchar_t* fmt, ...)
 
 static void Declare()
 {
-    VhapSend(s_addon.vh, s_addon.self, L"screen\tid=auto\ttitle=Android Auto\ticon=phone\tnav=1\town=1");
+    VhapSend(s_addon.vh, s_addon.self, L"screen\tid=auto\ttitle=Android Auto\ticon=androidauto\tnav=1\town=1");
     VhapSend(s_addon.vh, s_addon.self, L"window\tscreen=auto\thwnd=%08X", (unsigned)(UINT_PTR)s_own);
 }
 
