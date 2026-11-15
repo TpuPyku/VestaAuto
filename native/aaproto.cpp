@@ -241,7 +241,8 @@ static void Sensors(AaBuf* b)
     PbEnd(b, d);
 }
 
-static void Video(AaBuf* b)   // H.264 480p (800 x 480, the unit's screen), 30 a second, 140 dpi
+static void Video(AaBuf* b)   // H.264 480p (800 x 480, the unit's screen), 30 a second (2: with 1 the phone sent 60,
+                              // the decoder fell up to 0.6 s behind - HU 15.11-4), 140 dpi
 {
     int d = PbBegin(b, 1);
     PbUint(b, 1, AA_CH_VIDEO);
@@ -249,7 +250,7 @@ static void Video(AaBuf* b)   // H.264 480p (800 x 480, the unit's screen), 30 a
     PbUint(b, 1, 3);   // video
     int c = PbBegin(b, 4);
     PbUint(b, 1, 1);
-    PbUint(b, 2, 1);
+    PbUint(b, 2, 2);
     PbUint(b, 3, 0);
     PbUint(b, 4, 0);
     PbUint(b, 5, 140);

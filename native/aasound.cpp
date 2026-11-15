@@ -1,0 +1,94 @@
+// aasound.cpp - Android Auto's sound out through waveOut (aasound.h).
+#include "aasound.h"
+#include <string.h>
+#include <stdlib.h>
+
+bool PcmOpen(PcmOut* o, int rate, int channels)
+{
+    memset(o, 0, sizeof(*o));
+    WAVEFORMATEX wf;
+    memset(&wf, 0, sizeof(wf));
+    wf.wFormatTag = WAVE_FORMAT_PCM;
+    wf.nChannels = (WORD)channels;
+    wf.nSamplesPerSec = rate;
+    wf.wBitsPerSample = 16;
+    wf.nBlockAlign = (WORD)(channels * 2);
+    wf.nAvgBytesPerSec = rate * wf.nBlockAlign;
+    o->done = CreateEvent(NULL, FALSE, FALSE, NULL);
+    if (o->done && waveOutOpen(&o->h, WAVE_MAPPER, &wf, (DWORD_PTR)o->done, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR)
+        return true;
+    o->h = NULL;
+    PcmClose(o);
+    return false;
+}
+
+static bool Busy(const WAVEHDR& w)
+{
+    return (w.dwFlags & WHDR_PREPARED) && !(w.dwFlags & WHDR_DONE);
+}
+
+int PcmQueued(const PcmOut* o)
+{
+    int n = 0;
+    for (int i = 0; i < kPcmSlots; i++)
+        n += Busy(o->hdr[i]);
+    return n;
+}
+
+static bool WaitFree(PcmOut* o, WAVEHDR& w)
+{
+    DWORD start = GetTickCount();
+    while (Busy(w)) {
+        DWORD spent = GetTickCount() - start;
+        if (spent >= kPcmWaitMs)
+            return false;
+        WaitForSingleObject(o->done, kPcmWaitMs - spent);
+    }
+    return true;
+}
+
+bool PcmPlay(PcmOut* o, const BYTE* pcm, int len)
+{
+    if (!o->h)
+        return false;
+    int i = o->next;
+    WAVEHDR& w = o->hdr[i];
+    if (!WaitFree(o, w)) {
+        o->dropped++;
+        return false;
+    }
+    if (w.dwFlags & WHDR_PREPARED)
+        waveOutUnprepareHeader(o->h, &w, sizeof(w));
+    if (len > o->cap[i]) {
+        void* m = realloc(w.lpData, len);
+        if (!m) {
+            o->dropped++;
+            return false;
+        }
+        w.lpData = (LPSTR)m;
+        o->cap[i] = len;
+    }
+    memcpy(w.lpData, pcm, len);
+    w.dwBufferLength = len;
+    w.dwFlags = 0;
+    waveOutPrepareHeader(o->h, &w, sizeof(w));
+    waveOutWrite(o->h, &w, sizeof(w));
+    o->next = (i + 1) % kPcmSlots;
+    return true;
+}
+
+void PcmClose(PcmOut* o)
+{
+    if (o->h) {
+        waveOutReset(o->h);   // (every buffer back, done)
+        for (int i = 0; i < kPcmSlots; i++)
+            if (o->hdr[i].dwFlags & WHDR_PREPARED)
+                waveOutUnprepareHeader(o->h, &o->hdr[i], sizeof(o->hdr[i]));
+        waveOutClose(o->h);
+    }
+    for (int i = 0; i < kPcmSlots; i++)
+        free(o->hdr[i].lpData);
+    if (o->done)
+        CloseHandle(o->done);
+    memset(o, 0, sizeof(*o));
+}

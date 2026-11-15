@@ -18,6 +18,10 @@ struct AaLink {   // the phone's bytes
 
 typedef void (*AaVideoFn)(void* ctx, const u8* au, int len);   // one access unit (the codec's set before the first)
 typedef void (*AaLogFn)(const wchar_t* fmt, ...);
+// A sound channel's news (AA_CH_MEDIA 48 kHz stereo, AA_CH_SPEECH / AA_CH_SYSTEM 16 kHz mono, 16-bit): its start, its
+// PCM (the timestamp cut), its stop. Called on the session's thread.
+enum { AA_SOUND_START, AA_SOUND_DATA, AA_SOUND_STOP };
+typedef void (*AaSoundFn)(void* ctx, int ch, int event, const u8* pcm, int len);
 
 enum { AA_JOIN_SMALL = 16384, AA_JOIN_VIDEO = 262144, AA_CHANNELS = 8, AA_CONFIG_MAX = 512 };
 
@@ -33,6 +37,8 @@ struct AaSession {
     AaVideoFn        video;
     void*            videoCtx;
     AaLogFn          log;
+    AaSoundFn        sound;       // set after AaOpen; NULL - the sound only acknowledged
+    void*            soundCtx;
     AaTls            tls;
     CRITICAL_SECTION lock;        // the TLS and the link's writes: the session's thread and the touches
     bool             lockOn;

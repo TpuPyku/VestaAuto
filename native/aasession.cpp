@@ -262,18 +262,32 @@ static bool Sensor(AaSession* s, int id, const u8* body, int len)
     return true;
 }
 
-static bool Sound(AaSession* s, int ch, int id, const u8* body, int len)   // a sound channel: set up, acknowledged
+static void Tell(AaSession* s, int ch, int event, const u8* pcm, int len)
+{
+    if (s->sound)
+        s->sound(s->soundCtx, ch, event, pcm, len);
+}
+
+// A sound channel: set up, its PCM to the player and acknowledged (on receipt: the player keeps its own queue)
+static bool Sound(AaSession* s, int ch, int id, const u8* body, int len)
 {
     Reply r;
-    if (id == AA_SETUP_REQUEST)
+    if (id == AA_SETUP_REQUEST) {
         AaSetupResponse(&r.b);
-    else if (id == AA_START)
+    } else if (id == AA_START) {
         s->audioSession[ch] = (int)PbGet(body, len, 1, 0);
-    else if (id == AA_MEDIA || id == AA_MEDIA_TS)
+        Tell(s, ch, AA_SOUND_START, NULL, 0);
+    } else if (id == AA_STOP) {
+        Tell(s, ch, AA_SOUND_STOP, NULL, 0);
+    } else if (id == AA_MEDIA || id == AA_MEDIA_TS) {
+        int skip = id == AA_MEDIA_TS ? 8 : 0;
+        if (len > skip)
+            Tell(s, ch, AA_SOUND_DATA, body + skip, len - skip);
         AaMediaAck(&r.b, s->audioSession[ch]);
-    else
+    } else {
         return false;
-    Send(s, ch, r.b);   // (the start: nothing to send)
+    }
+    Send(s, ch, r.b);   // (the start, the stop: nothing to send)
     return true;
 }
 

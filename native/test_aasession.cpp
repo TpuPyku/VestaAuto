@@ -334,6 +334,23 @@ static void OnVideo(void*, const u8* au, int len)
     }
 }
 
+static int s_soundStarts[AA_CHANNELS], s_soundStops[AA_CHANNELS], s_soundData[AA_CHANNELS];
+static u8  s_pcm[AA_CHANNELS][8];
+static int s_pcmLen[AA_CHANNELS];
+
+static void OnSound(void*, int ch, int event, const u8* pcm, int len)
+{
+    if (event == AA_SOUND_START)
+        s_soundStarts[ch]++;
+    else if (event == AA_SOUND_STOP)
+        s_soundStops[ch]++;
+    else {
+        s_soundData[ch]++;
+        s_pcmLen[ch] = len;
+        memcpy(s_pcm[ch], pcm, len < 8 ? len : 8);
+    }
+}
+
 // ---- the tests
 
 static AaSession s_s;
@@ -432,12 +449,14 @@ static void TestConfigEdge()   // a codec's set of exactly 512 bytes is kept and
     Send(AA_CH_VIDEO, AA_MEDIA, set, sizeof(set));
     static const u8 ts[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4 };
     Send(AA_CH_VIDEO, AA_MEDIA_TS, ts, sizeof(ts));
+    Send(AA_CH_MEDIA, AA_MEDIA_TS, ts, sizeof(ts));
     s_endWhenEmpty = true;
     s_videoAus = 0;
     AaRun(&s_s);
     s_endWhenEmpty = false;
     Check(s_videoAus == 1 && s_videoLen == 512 + 4 && s_video[0] == 0x42 && s_video[512] == 1,
           "video: a 512-byte set kept, before the frame");
+    Check(Got(AA_CH_MEDIA, AA_MEDIA_ACK) != NULL, "sound with nowhere to go (no player): still acknowledged");
     AaClose(&s_s);
 }
 
@@ -476,11 +495,14 @@ static void TestRest()
     Phone(0);
     Open();
     AaConnect(&s_s, "seed", 4);
+    s_s.sound = OnSound;
     s_logN = 0;
     static const u8 ts4[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9 };
     Send(AA_CH_MEDIA, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
     Send(AA_CH_MEDIA, AA_START, (const u8*)"\x10\x00\x08\x07", 4);   // (its number last: a body cut short loses it)
     Send(AA_CH_MEDIA, AA_MEDIA_TS, ts4, sizeof(ts4));
+    Send(AA_CH_MEDIA, AA_MEDIA_TS, ts4, 8);   // (its timestamp alone: nothing to play)
+    Send(AA_CH_MEDIA, AA_STOP, ts4, 0);
     Send(AA_CH_SPEECH, AA_MEDIA, ts4, 4);
     Send(AA_CH_SYSTEM, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
     Send(AA_CH_SYSTEM, AA_START, (const u8*)"\x10\x00", 2);   // (no session number in it: 0)
@@ -523,6 +545,14 @@ static void TestRest()
     const Heard_* ha = Got(AA_CH_SYSTEM, AA_MEDIA_ACK);
     Check(ha && PbGet(ha->b, ha->bl, 1, 99) == 0, "sound: a start without its session number - acknowledged with 0");
     Check(s_emptyFrames == 0, "a message not answered: no empty frame sent to the phone");
+    Check(s_soundStarts[AA_CH_MEDIA] == 1 && s_soundStarts[AA_CH_SYSTEM] == 1 && !s_soundStarts[AA_CH_SPEECH],
+          "sound: each channel's start told to the player");
+    Check(s_soundData[AA_CH_MEDIA] == 1 && s_pcmLen[AA_CH_MEDIA] == 4 && !memcmp(s_pcm[AA_CH_MEDIA], "\x09\x09\x09\x09", 4),
+          "sound: the media's PCM to the player, its timestamp cut");
+    Check(s_soundData[AA_CH_SPEECH] == 1 && s_pcmLen[AA_CH_SPEECH] == 4 && !memcmp(s_pcm[AA_CH_SPEECH], "\x01\x02\x03\x04", 4),
+          "sound: a frame without a timestamp - all of it PCM");
+    Check(s_soundStops[AA_CH_MEDIA] == 1 && !Said(L"канал 4: сообщение 8002"),
+          "sound: the stop (HU 15.11-4: logged unanswered) told to the player");
     const Heard_* h;
     Check(Got(AA_CH_MEDIA, AA_SETUP_RESPONSE) && Got(AA_CH_SYSTEM, AA_SETUP_RESPONSE), "sound: each channel set up");
     h = Got(AA_CH_MEDIA, AA_MEDIA_ACK);

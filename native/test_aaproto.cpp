@@ -171,9 +171,9 @@ static void TestDiscovery()
                                 0x08, 0x80, 0xf7, 0x02, 0x10, 0x10, 0x18, 0x02, 0x28, 0x01 };
     Check(s_b.n > 24 && s_b.p[0] == 0 && s_b.p[1] == 6 && !memcmp(s_b.p + 2, media, sizeof(media)),
           "discovery: id 6, the media sound first (48 kHz stereo 16-bit, in a call too)");
-    static const u8 video[] = { 0x08, 0x03, 0x1a, 0x11, 0x08, 0x03, 0x22, 0x0b, 0x08, 0x01, 0x10, 0x01, 0x18, 0x00,
+    static const u8 video[] = { 0x08, 0x03, 0x1a, 0x11, 0x08, 0x03, 0x22, 0x0b, 0x08, 0x01, 0x10, 0x02, 0x18, 0x00,
                                 0x20, 0x00, 0x28, 0x8c, 0x01, 0x28, 0x01 };
-    Check(Has(s_b, video, sizeof(video)), "discovery: video 480p 30 fps 140 dpi, in a call too");
+    Check(Has(s_b, video, sizeof(video)), "discovery: video 480p 30 fps (2; 1 is 60 - HU 15.11-4: 60 a second came) 140 dpi, in a call too");
     static const u8 mic[] = { 0x08, 0x07, 0x2a, 0x0b, 0x08, 0x01, 0x12, 0x07, 0x08, 0x80, 0x7d, 0x10, 0x10, 0x18, 0x01 };
     Check(Has(s_b, mic, sizeof(mic)), "discovery: the microphone 16 kHz mono");
     static const u8 sensor[] = { 0x08, 0x02, 0x12, 0x08, 0x0a, 0x02, 0x08, 0x0d, 0x0a, 0x02, 0x08, 0x0a };
@@ -185,9 +185,9 @@ static void TestDiscovery()
     Check(Has(s_b, name, sizeof(name)) && Has(s_b, lhd, 2), "discovery: the unit's name, left-hand drive");
     Check(Is(s_b, "00060a1408041a10080110031a080880f7021010180228010a1308051a0f080110011a0708807d1010180128010a1308061a"
                   "0f080110021a0708807d1010180128010a0f08072a0b0801120708807d101018010a0c080212080a02080d0a02080a0a15"
-                  "08031a110803220b0801100118002000288c0128010a0c08012208120608a00610e00312095665737461486f6d651a0556"
+                  "08031a110803220b0801100218002000288c0128010a0c08012208120608a00610e00312095665737461486f6d651a0556"
                   "657374612204323032302a013030013a095665737461486f6d65420956657374614175746f4a01315203302e3158006000"),
-          "discovery: byte for byte what the bench sent (the phone answered it with its video)");
+          "discovery: byte for byte what the bench sent (the phone answered it with its video), but 30 fps");
     u8 small[20];
     AaBuf b;
     AaInit(&b, small, sizeof(small));

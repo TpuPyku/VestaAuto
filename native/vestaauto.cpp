@@ -9,13 +9,14 @@
 #include "vlogdir.h"
 #include "gstfeed.h"
 #include "aasession.h"
+#include "aasound.h"
 
-static const wchar_t* kVer = L"0.7";
+static const wchar_t* kVer = L"0.8";
 enum { TIMER_STATS = 2, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.7", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.8", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
@@ -60,7 +61,7 @@ static void Declare()
 // else the phone's tethering): the mutex tells VestaTether.dll to switch a phone that comes into accessory mode; the
 // phone is then AOA1:, and a session there (aasession.h) shows its screen here, full, and takes the touches
 
-enum { WM_AA = WM_APP + 1 };
+enum { WM_AA = WM_APP + 1, WM_AASOUND };
 static HANDLE        s_cable;     // the mutex VestaAuto_AA: held while our screen is open or a session runs
 static AaSession*    s_aa;        // (big: on the heap)
 static bool          s_session;   // a session runs (the UI's thread's view: set by WM_AA)
@@ -163,6 +164,50 @@ static void OnVideo(void*, const u8* au, int len)
     FeedPush(au, len);
 }
 
+// ---- the sound (2026-11-15, sheet 37: the user "сделай звук"): each channel's PCM into its own waveOut; VestaHome
+// told (on the UI's thread) as it starts and stops - the media: the MCU to "media", VestaHome's own players paused
+// ("sound"); the speech (navigation prompts): the radio turned down while it speaks ("voice", plugin-api.md 7.2)
+
+static PcmOut s_pcm[AA_CHANNELS];
+static bool   s_speech;   // a prompt's "voice on=1" sent, its "on=0" not yet
+
+static void OnSound(void*, int ch, int event, const u8* pcm, int len)
+{
+    PcmOut& o = s_pcm[ch];
+    bool media = ch == AA_CH_MEDIA;
+    if (event != AA_SOUND_DATA) {
+        PostMessage(s_addon.self, WM_AASOUND, ch, event == AA_SOUND_START);
+        return;
+    }
+    if (!o.h && !PcmOpen(&o, media ? 48000 : 16000, media ? 2 : 1)) {
+        Log(L"AA: звук канала %d - waveOut не открылся", ch);
+        return;
+    }
+    PcmPlay(&o, pcm, len);
+}
+
+static void SoundTell(int ch, bool on)   // the UI's thread
+{
+    if (ch == AA_CH_MEDIA && on)
+        VhapSend(s_addon.vh, s_addon.self, L"sound\ton=1");
+    else if (ch == AA_CH_SPEECH && on != s_speech)
+        s_speech = on, VhapSend(s_addon.vh, s_addon.self, L"voice\ton=%d", on ? 1 : 0);
+    Log(L"AA: звук канала %d - %s", ch, on ? L"начался" : L"кончился");
+}
+
+static void SoundOff()   // the session over: the players closed, a prompt's radio back
+{
+    int dropped = 0;
+    for (int ch = 0; ch < AA_CHANNELS; ch++) {
+        dropped += s_pcm[ch].dropped;
+        PcmClose(&s_pcm[ch]);
+    }
+    if (s_speech)
+        SoundTell(AA_CH_SPEECH, false);
+    if (dropped)
+        Log(L"AA: звука выброшено кусков (очередь полна): %d", dropped);
+}
+
 static void WaitGone(HANDLE h)   // a session refused: the phone keeps its old one until the cable is out (bench 13.11)
 {
     static u8 junk[16384];
@@ -181,6 +226,7 @@ static void Session(HANDLE h)
             Log(L"AA: нет hu_cert.pem / hu_key.pem рядом с VestaAuto.exe (или они не читаются)");
         s_noCert = true;
     } else {
+        s_aa->sound = OnSound;
         DWORD seed[4] = { GetTickCount(), (DWORD)(UINT_PTR)h, GetCurrentThreadId(), (DWORD)(UINT_PTR)&seed };
         if (AaConnect(s_aa, seed, sizeof(seed))) {
             SendMessage(s_addon.self, WM_AA, 1, 0);   // (the UI's thread: GStreamer and the windows)
@@ -222,6 +268,7 @@ static void AaScreen(bool on)
     }
     bool front = IsWindowVisible(s_own) != FALSE;
     HideVideo();
+    SoundOff();
     s_session = false;
     wcscpy(s_line, L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
     InvalidateRect(s_own, NULL, FALSE);
@@ -270,11 +317,30 @@ static void PaintIdle(HDC dc)
     DeleteObject(btn);
 }
 
+// A window over ours while the video shows (sheet 37, the user: VestaHome's bottom bar at times behind Android Auto's
+// icons - who covers us, and when): the first visible one above in the z-order, logged as it changes
+static void OverUs()
+{
+    static HWND s_was;
+    HWND w = s_own;
+    while ((w = GetWindow(w, GW_HWNDPREV)) != NULL && !IsWindowVisible(w))
+        ;
+    if (w == s_was)
+        return;
+    s_was = w;
+    wchar_t cls[48] = L"-";
+    if (w)
+        GetClassName(w, cls, 48);
+    Log(L"AA: над экраном Android Auto окно %s%s", w ? cls : L"- нет (наше сверху)",
+        GetForegroundWindow() == s_own ? L"" : L"; впереди не наше");
+}
+
 static void Stats()   // the video's numbers into the log while it shows
 {
     FeedPoll();
     if (!s_aaLive)
         return;
+    OverUs();
     FeedStats st;
     FeedTake(&st);
     Log(L"AA: подано %d, показано %d за 2 с (%d к/с), задержка %u / макс %u мс, ЦП %d%%", st.pushed, st.shown,
@@ -317,6 +383,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         Stats();
     if (msg == WM_AA) {
         AaScreen(wp != 0);
+        return 0;
+    }
+    if (msg == WM_AASOUND) {
+        SoundTell((int)wp, lp != 0);
         return 0;
     }
     if (msg == WM_DESTROY)
