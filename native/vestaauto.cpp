@@ -10,12 +10,12 @@
 #include "gstfeed.h"
 #include "aasession.h"
 
-static const wchar_t* kVer = L"0.6";
+static const wchar_t* kVer = L"0.7";
 enum { TIMER_STATS = 2, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.6", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.7", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 

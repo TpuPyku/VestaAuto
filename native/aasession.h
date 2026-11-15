@@ -45,6 +45,7 @@ struct AaSession {
     u8               config[AA_CONFIG_MAX];      // the video's SPS/PPS (a message without a timestamp), before the next frame
     int              configLen;
     int              videoSession, audioSession[AA_CHANNELS], frames;
+    int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
 };
 

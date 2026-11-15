@@ -84,14 +84,16 @@ static bool SendPlain(AaSession* s, const AaBuf& m)   // before TLS: version, ha
     return !m.bad && Write(s, s->frame, n);
 }
 
-static void Send(AaSession* s, int ch, const AaBuf& m, int flags = 0)   // encrypted, one frame
+static void Send(AaSession* s, int ch, const AaBuf& m, int flags = 0)   // encrypted, one frame; nothing - nothing sent
 {
-    if (m.bad)
+    if (m.bad || !m.n)
         return;
     EnterCriticalSection(&s->lock);
     if (s->ready && AaTlsWrite(&s->tls, m.p, m.n)) {
         int r = AaTlsOut(&s->tls, s->rec, sizeof(s->rec));
-        Write(s, s->frame, AaFrameWhole(s->frame, sizeof(s->frame), ch, AA_ENCRYPTED | flags, s->rec, r));
+        if (!Write(s, s->frame, AaFrameWhole(s->frame, sizeof(s->frame), ch, AA_ENCRYPTED | flags, s->rec, r)) &&
+            !s->writeFailed++)
+            s->log(L"AA: телефону не записалось (канал %d) - дальше такие не пишу", ch);
     }
     LeaveCriticalSection(&s->lock);
 }
@@ -214,7 +216,7 @@ static void GiveFrame(AaSession* s, u8* au, int len)
     s->video(s->videoCtx, au, len);
 }
 
-static void Video(AaSession* s, int id, u8* body, int len)
+static bool Video(AaSession* s, int id, u8* body, int len)   // false: not answered
 {
     Reply r;
     if (id == AA_SETUP_REQUEST) {
@@ -239,13 +241,16 @@ static void Video(AaSession* s, int id, u8* body, int len)
     } else if (id == AA_VIDEO_FOCUS_REQUEST) {
         AaVideoFocus(&r.b);
         Send(s, AA_CH_VIDEO, r.b);
+    } else {
+        return false;
     }
+    return true;
 }
 
-static void Sensor(AaSession* s, int id, const u8* body, int len)
+static bool Sensor(AaSession* s, int id, const u8* body, int len)
 {
     if (id != AA_SENSOR_START_REQUEST)
-        return;
+        return false;
     Reply r, e;
     AaSensorStartResponse(&r.b);
     Send(s, AA_CH_SENSOR, r.b);
@@ -254,22 +259,37 @@ static void Sensor(AaSession* s, int id, const u8* body, int len)
     else
         AaNight(&e.b, false);
     Send(s, AA_CH_SENSOR, e.b);
+    return true;
 }
 
-static void Other(AaSession* s, int ch, int id, const u8* body, int len)   // sound, microphone, input: answered only
+static bool Sound(AaSession* s, int ch, int id, const u8* body, int len)   // a sound channel: set up, acknowledged
 {
+    Reply r;
+    if (id == AA_SETUP_REQUEST)
+        AaSetupResponse(&r.b);
+    else if (id == AA_START)
+        s->audioSession[ch] = (int)PbGet(body, len, 1, 0);
+    else if (id == AA_MEDIA || id == AA_MEDIA_TS)
+        AaMediaAck(&r.b, s->audioSession[ch]);
+    else
+        return false;
+    Send(s, ch, r.b);   // (the start: nothing to send)
+    return true;
+}
+
+static bool Other(AaSession* s, int ch, int id, const u8* body, int len)   // sound, microphone, input: answered only
+{
+    if (ch >= AA_CH_MEDIA && ch <= AA_CH_SYSTEM)
+        return Sound(s, ch, id, body, len);
     Reply r;
     if (ch == AA_CH_INPUT && id == AA_BINDING_REQUEST)
         AaBindingResponse(&r.b);
     else if (ch == AA_CH_MIC && id == AA_MIC_REQUEST)
         AaMicResponse(&r.b);
-    else if (ch >= AA_CH_MEDIA && ch <= AA_CH_SYSTEM && id == AA_SETUP_REQUEST)
-        AaSetupResponse(&r.b);
-    else if (ch >= AA_CH_MEDIA && ch <= AA_CH_SYSTEM && id == AA_START)
-        s->audioSession[ch] = (int)PbGet(body, len, 1, 0);
-    else if (ch >= AA_CH_MEDIA && ch <= AA_CH_SYSTEM && (id == AA_MEDIA || id == AA_MEDIA_TS))
-        AaMediaAck(&r.b, s->audioSession[ch]);
+    else
+        return false;
     Send(s, ch, r.b);
+    return true;
 }
 
 static void Message(AaSession* s, int ch, u8* m, int len)
@@ -284,12 +304,9 @@ static void Message(AaSession* s, int ch, u8* m, int len)
         s->log(L"AA: канал %d открыт", ch);
     } else if (ch == AA_CH_CONTROL) {
         Control(s, id, m + 2, len - 2);
-    } else if (ch == AA_CH_VIDEO) {
-        Video(s, id, m + 2, len - 2);
-    } else if (ch == AA_CH_SENSOR) {
-        Sensor(s, id, m + 2, len - 2);
-    } else {
-        Other(s, ch, id, m + 2, len - 2);
+    } else if (!(ch == AA_CH_VIDEO ? Video(s, id, m + 2, len - 2) : ch == AA_CH_SENSOR ? Sensor(s, id, m + 2, len - 2)
+                                                                                     : Other(s, ch, id, m + 2, len - 2))) {
+        s->log(L"AA: канал %d: сообщение %04X, %d Б - без ответа", ch, id, len - 2);   // (HU 15.11-3: stood unseen)
     }
 }
 

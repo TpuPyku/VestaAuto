@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdarg.h>
+#include <wchar.h>
 #include "aasession.h"
 
 static int s_checks, s_failed;
@@ -18,7 +20,24 @@ static void Check(bool ok, const char* what)
     }
 }
 
-static void Quiet(const wchar_t*, ...) {}
+static wchar_t s_said[8192];   // the session's log lines, one after another
+static int s_saidLen;
+
+static void Quiet(const wchar_t* fmt, ...)
+{
+    va_list a;
+    va_start(a, fmt);
+    int room = (int)(sizeof(s_said) / sizeof(s_said[0])) - s_saidLen - 2;
+    int n = room > 0 ? _vsnwprintf(s_said + s_saidLen, room, fmt, a) : -1;
+    va_end(a);
+    if (n > 0)
+        s_saidLen += n, s_said[s_saidLen++] = L'\n', s_said[s_saidLen] = 0;
+}
+
+static bool Said(const wchar_t* what)
+{
+    return wcsstr(s_said, what) != NULL;
+}
 
 static char* ReadFile(const char* path, int* len)
 {
@@ -161,6 +180,7 @@ static void VideoFrame()   // the codec's set, then a frame with its timestamp i
 struct Heard_ { int ch, id, bl; u8 b[24]; };
 static Heard_ s_log[64];
 static int s_logN;
+static int s_emptyFrames;   // frames of the unit's with nothing in them (a message unanswered)
 static bool s_endWhenEmpty;   // TestRest: the phone only listens; its bytes read, the session ends
 
 static const Heard_* Got(int ch, int id, int nth = 0)
@@ -240,6 +260,8 @@ static void Took(const u8* d, int n)   // one frame from the unit
     if (!used)
         return;
     int id = f.len >= 2 ? f.payload[0] << 8 | f.payload[1] : -1;
+    if (!f.len)
+        s_emptyFrames++;
     if (!(f.flags & AA_ENCRYPTED)) {
         if (id == AA_VERSION_REQUEST) {
             s_versionAsks++;
@@ -271,9 +293,11 @@ static void Took(const u8* d, int n)   // one frame from the unit
     Heard(f.channel, f.flags, m, (int)len);
 }
 
+static bool s_refuseWrites;   // the phone's end refuses the unit's writes (the cable half out)
+
 static bool PhoneWrite(void*, const u8* buf, int len)
 {
-    if (s_gone)
+    if (s_gone || s_refuseWrites)
         return false;
     int at = 0;
     while (at < len) {
@@ -455,16 +479,19 @@ static void TestRest()
     s_logN = 0;
     static const u8 ts4[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9 };
     Send(AA_CH_MEDIA, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
-    Send(AA_CH_MEDIA, AA_START, (const u8*)"\x08\x07\x10\x00", 4);
+    Send(AA_CH_MEDIA, AA_START, (const u8*)"\x10\x00\x08\x07", 4);   // (its number last: a body cut short loses it)
     Send(AA_CH_MEDIA, AA_MEDIA_TS, ts4, sizeof(ts4));
     Send(AA_CH_SPEECH, AA_MEDIA, ts4, 4);
     Send(AA_CH_SYSTEM, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_SYSTEM, AA_START, (const u8*)"\x10\x00", 2);   // (no session number in it: 0)
+    Send(AA_CH_SYSTEM, AA_MEDIA, ts4, 4);
     Send(AA_CH_MIC, AA_MIC_REQUEST, (const u8*)"\x08\x01", 2);
     Send(AA_CH_INPUT, AA_BINDING_REQUEST, (const u8*)"\x0a\x01\x03", 3);
     Send(AA_CH_CONTROL, AA_AUDIO_FOCUS_REQUEST, (const u8*)"\x08\x02", 2);
     Send(AA_CH_CONTROL, AA_NAV_FOCUS_REQUEST, (const u8*)"\x08\x01", 2);
     Send(AA_CH_VIDEO, AA_VIDEO_FOCUS_REQUEST, (const u8*)"\x08\x01", 2);
     Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x08\x0A\x10\x00", 4);
+    Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x10\x00\x08\x0D", 4);   // (driving, its kind last)
     Send(AA_CH_VIDEO, AA_MEDIA_TS, ts4, 5);          // (shorter than its timestamp)
     Send(AA_CH_VIDEO, AA_MEDIA_TS, ts4, 8);          // (its timestamp alone: an empty frame given, acknowledged)
     static u8 big[600];
@@ -476,11 +503,26 @@ static void TestRest()
     u8 one[1] = { 0x00 };
     Raw(AA_CH_CONTROL, AA_FIRST | AA_LAST, one, 1, 0);      // (no id: plain, one byte)
     Plain(AA_PING_REQUEST, (const u8*)"\x08\x05", 2);       // (plain after TLS)
+    Send(AA_CH_INPUT, 0x8099, (const u8*)"\x08\x01", 2);    // (HU 15.11-3: what the phone sent unanswered - unseen)
+    Send(AA_CH_MEDIA, 0x8099, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_SENSOR, 0x8099, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_VIDEO, 0x8099, (const u8*)"\x08\x01", 2);
     Send(AA_CH_CONTROL, AA_SHUTDOWN_REQUEST, (const u8*)"\x08\x00", 2);
     Send(AA_CH_CONTROL, AA_PING_REQUEST, (const u8*)"\x08\x09", 2);   // (after the shutdown: not answered)
     s_endWhenEmpty = true;
+    s_saidLen = 0, s_said[0] = 0, s_emptyFrames = 0;
     AaRun(&s_s);
     s_endWhenEmpty = false;
+    Check(Said(L"канал 1: сообщение 8099") && Said(L"канал 4: сообщение 8099") && Said(L"канал 2: сообщение 8099") &&
+          Said(L"канал 3: сообщение 8099"), "a service's message not answered: in the log, its channel and id");
+    Check(!Said(L"канал 4: сообщение 8001") && !Said(L"канал 2: сообщение 8001") && !Said(L"канал 4: сообщение 0000") &&
+          !Said(L"канал 3: сообщение 8007") && !Said(L"канал 1: сообщение 8002") && !Said(L"канал 7: сообщение 8005"),
+          "the answered ones: not logged");
+    Check(Said(L"канал 1: сообщение 8099, 2 Б") && Said(L"канал 3: сообщение 8099, 2 Б") &&
+          Said(L"канал 2: сообщение 8099, 2 Б") && Said(L"канал 4: сообщение 8099, 2 Б"), "the unanswered one: its body's bytes");
+    const Heard_* ha = Got(AA_CH_SYSTEM, AA_MEDIA_ACK);
+    Check(ha && PbGet(ha->b, ha->bl, 1, 99) == 0, "sound: a start without its session number - acknowledged with 0");
+    Check(s_emptyFrames == 0, "a message not answered: no empty frame sent to the phone");
     const Heard_* h;
     Check(Got(AA_CH_MEDIA, AA_SETUP_RESPONSE) && Got(AA_CH_SYSTEM, AA_SETUP_RESPONSE), "sound: each channel set up");
     h = Got(AA_CH_MEDIA, AA_MEDIA_ACK);
@@ -502,7 +544,16 @@ static void TestRest()
             night = night || (f.field == AA_SENSOR_NIGHT && f.wire == 2 && PbGet(f.data, f.len, 1, 9) == 0);
     }
     Check(Got(AA_CH_SENSOR, AA_SENSOR_START_RESPONSE) && night, "sensor night: started, a night event (day) sent");
-    Check(Got(AA_CH_SENSOR, AA_SENSOR_START_RESPONSE, 1) == NULL, "a message over a small channel's room: dropped");
+    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, 1);
+    bool driving = false;
+    if (h) {
+        int at = 0;
+        PbField f;
+        while (PbNext(h->b, h->bl, &at, &f))
+            driving = driving || f.field == AA_SENSOR_DRIVING;
+    }
+    Check(driving, "sensor driving (its kind the body's last bytes): the driving event");
+    Check(Got(AA_CH_SENSOR, AA_SENSOR_START_RESPONSE, 2) == NULL, "a message over a small channel's room: dropped");
     Check(s_videoAus == 2 && s_videoLen == (int)sizeof(ts4) - 8, "video: a frame shorter than its timestamp - none; "
           "a codec's set too big - not put before the next");
     Check(Got(AA_CH_VIDEO, AA_MEDIA_ACK, 2) && !Got(AA_CH_VIDEO, AA_MEDIA_ACK, 3),
@@ -510,6 +561,14 @@ static void TestRest()
     h = Got(AA_CH_CONTROL, AA_PING_RESPONSE);
     Check(h && h->bl == 2 && h->b[1] == 5, "a plain message after TLS still answered; a channel out of range skipped");
     Check(Got(AA_CH_CONTROL, AA_PING_RESPONSE, 1) == NULL, "shutdown: the session stops, nothing after it answered");
+    s_saidLen = 0, s_said[0] = 0;
+    s_refuseWrites = true;
+    AaSendTouch(&s_s, 10, 10, AA_PRESS);
+    bool first = Said(L"не записалось");
+    AaSendTouch(&s_s, 10, 10, AA_RELEASE);
+    s_refuseWrites = false;
+    const wchar_t* w = wcsstr(s_said, L"не записалось");
+    Check(first && w && !wcsstr(w + 1, L"не записалось"), "a write the phone refused: in the log at once, once");
     AaClose(&s_s);
 }
 
