@@ -163,6 +163,14 @@ static Heard_ s_log[64];
 static int s_logN;
 static bool s_endWhenEmpty;   // TestRest: the phone only listens; its bytes read, the session ends
 
+static const Heard_* Got(int ch, int id, int nth = 0)
+{
+    for (int i = 0; i < s_logN; i++)
+        if (s_log[i].ch == ch && s_log[i].id == id && nth-- == 0)
+            return &s_log[i];
+    return NULL;
+}
+
 static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted message of the unit's, answered
 {
     int id = m[0] << 8 | m[1];
@@ -353,6 +361,12 @@ static void TestWhole()
     s_gone = false;   // (the cable back for the touch)
     AaSendTouch(&s_s, 400, 240, AA_PRESS);
     Check(s_touches == 1 && s_touchX == 400 && s_touchY == 240, "a touch reaches the phone where it was");
+    s_logN = 0;
+    AaSendFocus(&s_s, false);
+    AaSendFocus(&s_s, true);
+    const Heard_* off = Got(AA_CH_VIDEO, AA_VIDEO_FOCUS), *on = Got(AA_CH_VIDEO, AA_VIDEO_FOCUS, 1);
+    Check(off && on && PbGet(off->b, off->bl, 1, 0) == 2 && PbGet(on->b, on->bl, 1, 0) == 1,
+          "focus: away (VestaHome in front) then back - the phone told each");
     AaClose(&s_s);
 }
 
@@ -419,13 +433,6 @@ static void TestBigFrame()
 // broken and oversized messages, a channel out of range, a plain message after TLS, shutdown
 
 
-static const Heard_* Got(int ch, int id, int nth = 0)
-{
-    for (int i = 0; i < s_logN; i++)
-        if (s_log[i].ch == ch && s_log[i].id == id && nth-- == 0)
-            return &s_log[i];
-    return NULL;
-}
 
 static void Split(int ch, int id, int len)   // a message of len body bytes in two encrypted frames
 {

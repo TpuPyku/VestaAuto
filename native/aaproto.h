@@ -77,7 +77,7 @@ void AaMessage(AaBuf* b, int id);                      // a message's id; its bo
 void AaDiscoveryResponse(AaBuf* b, const char* name);  // the services offered (OpenAuto's set, bench 2026-11-13)
 void AaOpenResponse(AaBuf* b);
 void AaSetupResponse(AaBuf* b);
-void AaVideoFocus(AaBuf* b);
+void AaVideoFocus(AaBuf* b, bool projected = true);   // false: the unit's own screen in front
 void AaMediaAck(AaBuf* b, int session);
 void AaSensorStartResponse(AaBuf* b);
 void AaDrivingStatus(AaBuf* b);

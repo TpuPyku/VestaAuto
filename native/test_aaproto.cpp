@@ -134,6 +134,8 @@ static void TestMessages()
     Check(Is(s_b, "8003 0802 1001 1800"), "setup: OK, 1 unacked, config 0");
     AaVideoFocus(Fresh());
     Check(Is(s_b, "8008 0801 1000"), "video focus");
+    AaVideoFocus(Fresh(), false);
+    Check(Is(s_b, "8008 0802 1000"), "video focus given back (the unit's own screen)");
     AaMediaAck(Fresh(), 7);
     Check(Is(s_b, "8004 0807 1001"), "media ack");
     AaSensorStartResponse(Fresh());

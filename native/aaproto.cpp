@@ -307,10 +307,10 @@ void AaSetupResponse(AaBuf* b)
     PbUint(b, 3, 0);
 }
 
-void AaVideoFocus(AaBuf* b)
+void AaVideoFocus(AaBuf* b, bool projected)
 {
     AaMessage(b, AA_VIDEO_FOCUS);
-    PbUint(b, 1, 1);
+    PbUint(b, 1, projected ? 1 : 2);
     PbBool(b, 2, false);
 }
 

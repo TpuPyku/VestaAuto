@@ -354,6 +354,13 @@ void AaRun(AaSession* s)
     s->log(L"AA: сеанс остановлен, кадров видео %d", s->frames);
 }
 
+void AaSendFocus(AaSession* s, bool on)
+{
+    Reply r;
+    AaVideoFocus(&r.b, on);
+    Send(s, AA_CH_VIDEO, r.b);
+}
+
 void AaSendTouch(AaSession* s, int x, int y, int action)
 {
     Reply r;

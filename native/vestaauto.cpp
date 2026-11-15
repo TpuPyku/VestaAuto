@@ -1,7 +1,7 @@
-﻿// vestaauto.cpp - the VestaHome add-on "Android Auto" (the user 2026-11-13: in place of the sample add-on). Step 1:
-// a video probe - can the unit's hardware decoder show a live H.264 stream we feed it frame by frame, and how fast,
-// how late (gstfeed.h). Its own screen (plugin-api.md 5.2): the video above, the modes' buttons and the numbers below;
-// every 2 s a line in VestaLogs\VestaAuto.log. Test media: \SDMemory\VestaAuto\test.mp4, test.h264 (make_media.py).
+﻿// vestaauto.cpp - the VestaHome add-on "Android Auto" (the user 2026-11-13: in place of the sample add-on). Its own
+// screen (plugin-api.md 5.2): the phone's screen by cable, full (aasession.h, the video through gstfeed.h's FEED_LIVE);
+// without a phone - how to connect it and "Назад". MUTE twice (VestaHome) hides it: the video stops, the session stays;
+// the Android Auto icon brings it back. Every 2 s while the video shows, a line in VestaLogs\VestaAuto.log.
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -10,16 +10,14 @@
 #include "gstfeed.h"
 #include "aasession.h"
 
-static const wchar_t* kVer = L"0.5";
-enum { TIMER_STATS = 2, kFindMs = 3000, kStatsMs = 2000, kVideoH = 400, kBarY = 400 };
-enum { kButtons = 6 };
-static const wchar_t* kLabels[kButtons] = { L"Файл", L"Поток", L"Вручную", L"avcC", L"Стоп", L"Назад" };
+static const wchar_t* kVer = L"0.6";
+enum { TIMER_STATS = 2, kFindMs = 3000, kStatsMs = 2000 };
+static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.5", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.6", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
-static wchar_t s_line[160] = L"Android Auto: подключите телефон кабелем, пока открыт этот экран. Проба видео: кнопки ниже";
-static int     s_mode = -1;
+static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
 // ---- the log (VestaLogs on the card; none when "Журналы" are off in VestaHome)
 
@@ -58,30 +56,52 @@ static void Declare()
     VhapSend(s_addon.vh, s_addon.self, L"window\tscreen=auto\thwnd=%08X", (unsigned)(UINT_PTR)s_own);
 }
 
-static void Stop()   // the overlay goes with the pipeline (it stays over everything otherwise)
-{
-    FeedStop();
-    s_mode = -1;
-}
-
 // ---- Android Auto by cable (step 3, 2026-11-15; the user: the cable gives Android Auto while this screen is open,
 // else the phone's tethering): the mutex tells VestaTether.dll to switch a phone that comes into accessory mode; the
 // phone is then AOA1:, and a session there (aasession.h) shows its screen here, full, and takes the touches
 
 enum { WM_AA = WM_APP + 1 };
-static HANDLE        s_cable;     // the mutex VestaAuto_AA: held while our screen is open
+static HANDLE        s_cable;     // the mutex VestaAuto_AA: held while our screen is open or a session runs
 static AaSession*    s_aa;        // (big: on the heap)
-static volatile bool s_aaLive;    // a session's video on the screen
+static bool          s_session;   // a session runs (the UI's thread's view: set by WM_AA)
+static volatile bool s_aaLive;    // its video on the screen (the touches go to the phone)
+static bool          s_refocus;   // shown before in this session: the phone told when it shows again
 static bool          s_noCert;    // hu_cert.pem / hu_key.pem missing: told once
 
 static void HoldCable(bool on)
 {
     if (on && !s_cable)
         s_cable = CreateMutex(NULL, FALSE, L"VestaAuto_AA");
-    else if (!on && s_cable && !s_aaLive) {
+    else if (!on && s_cable && !s_session) {
         CloseHandle(s_cable);
         s_cable = NULL;
     }
+}
+
+static void ShowVideo()   // the session's video on our screen; the phone told to send (a key frame first)
+{
+    if (s_aaLive || !s_session)
+        return;
+    wchar_t why[120] = L"";
+    s_aaLive = FeedStart(FEED_LIVE, s_video, L"", why, 120);
+    if (!s_aaLive)
+        Log(L"AA: видео не запустилось: %s", why);
+    ShowWindow(s_video, SW_SHOW);
+    if (s_refocus)   // (the first time the session's own set-up gives the focus)
+        AaSendFocus(s_aa, true);
+    s_refocus = true;
+}
+
+static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the overlay goes (it stays over all
+{                         // otherwise), the session stays - the phone told it may stop
+    if (!s_aaLive)
+        return;
+    s_aaLive = false;
+    FeedStop();
+    ShowWindow(s_video, SW_HIDE);
+    if (s_session)
+        AaSendFocus(s_aa, false);
+    Log(L"AA: экран убран, сеанс держится (значок Android Auto вернёт)");
 }
 
 static void Receive(const wchar_t* cmd)
@@ -92,8 +112,9 @@ static void Receive(const wchar_t* cmd)
         DestroyWindow(s_addon.self);
     } else if (!wcsncmp(cmd, L"screen.open", 11)) {
         HoldCable(true);
+        ShowVideo();
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
-        Stop();
+        HideVideo();
         HoldCable(false);
     }
 }
@@ -188,27 +209,26 @@ static DWORD WINAPI AaThread(void*)
     }
 }
 
-// The session's video on the screen (on) or gone - back to VestaHome (the user 13.11: the cable out ends it)
+// A session began (on: its video shown when our screen is) or ended - back to VestaHome if we were in front (the
+// user 13.11: the cable out ends it)
 static void AaScreen(bool on)
 {
-    wchar_t why[120] = L"";
     if (on) {
-        Stop();
-        s_aaLive = FeedStart(FEED_LIVE, s_video, L"", why, 120);
-        if (!s_aaLive)
-            Log(L"AA: видео не запустилось: %s", why);
-        s_mode = s_aaLive ? FEED_LIVE : -1;   // (its numbers in the log every 2 s)
-        MoveWindow(s_video, 0, 0, 800, 480, TRUE);
-        ShowWindow(s_own, SW_SHOW);
-        SetForegroundWindow(s_own);
+        s_session = true;
+        s_refocus = false;
+        if (IsWindowVisible(s_own))
+            ShowVideo();
         return;
     }
-    s_aaLive = false;
-    FeedStop();
-    MoveWindow(s_video, 0, 0, 800, kVideoH, TRUE);
-    wcscpy(s_line, L"Android Auto: телефон отключён");
-    ShowWindow(s_own, SW_HIDE);
-    VhapSend(s_addon.vh, s_addon.self, L"back");
+    bool front = IsWindowVisible(s_own) != FALSE;
+    HideVideo();
+    s_session = false;
+    wcscpy(s_line, L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
+    InvalidateRect(s_own, NULL, FALSE);
+    if (front) {
+        ShowWindow(s_own, SW_HIDE);
+        VhapSend(s_addon.vh, s_addon.self, L"back");
+    }
 }
 
 static LRESULT CALLBACK VideoProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)   // the touches, while a session shows
@@ -225,98 +245,40 @@ static LRESULT CALLBACK VideoProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)   /
     return DefWindowProc(hwnd, msg, wp, lp);
 }
 
-// ---- the screen
+// ---- the screen (no phone: how to connect it, "Назад")
 
-static void ButtonRect(int i, RECT* r)
+static void PaintIdle(HDC dc)
 {
-    int w = 800 / kButtons;
-    SetRect(r, i * w + 4, kBarY + 34, (i + 1) * w - 4, 476);
-}
-
-static void PaintBar(HDC dc)
-{
-    RECT r = { 0, kBarY, 800, 480 };
-    HBRUSH bg = CreateSolidBrush(RGB(23, 25, 28)), on = CreateSolidBrush(RGB(232, 120, 40)),
-           off = CreateSolidBrush(RGB(52, 56, 63));
+    RECT r = { 0, 0, 800, 480 };
+    HBRUSH bg = CreateSolidBrush(RGB(23, 25, 28)), btn = CreateSolidBrush(RGB(52, 56, 63));
     FillRect(dc, &r, bg);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(243, 241, 236));
-    RECT t = { 8, kBarY + 4, 792, kBarY + 32 };
-    DrawText(dc, s_line, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    for (int i = 0; i < kButtons; i++) {
-        RECT b;
-        ButtonRect(i, &b);
-        FillRect(dc, &b, i == s_mode ? on : off);
-        DrawText(dc, kLabels[i], -1, &b, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
+    RECT t = { 40, 120, 760, 200 };
+    DrawText(dc, L"Android Auto", -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    RECT l = { 40, 200, 760, 300 };
+    DrawText(dc, s_line, -1, &l, DT_CENTER | DT_WORDBREAK);
+    SetTextColor(dc, RGB(163, 168, 176));
+    RECT h = { 40, 300, 760, 360 };
+    DrawText(dc, L"В VestaHome без отключения кабеля — MUTE дважды; обратно — значок Android Auto", -1, &h,
+             DT_CENTER | DT_WORDBREAK);
+    SetTextColor(dc, RGB(243, 241, 236));
+    FillRect(dc, &kBack, btn);
+    RECT b = kBack;
+    DrawText(dc, L"Назад", -1, &b, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     DeleteObject(bg);
-    DeleteObject(on);
-    DeleteObject(off);
+    DeleteObject(btn);
 }
 
-static void Dir(wchar_t* dir)   // the test media: \SDMemory\VestaAuto\ (PC: beside the exe)
-{
-#ifdef UNDER_CE
-    wcscpy(dir, L"\\SDMemory\\VestaAuto\\");
-#else
-    DWORD n = GetModuleFileName(NULL, dir, MAX_PATH);
-    while (n && dir[n - 1] != L'\\')
-        n--;
-    dir[n] = 0;
-#endif
-}
-
-static void Start(int mode)
-{
-    static const wchar_t* kNames[FEED_MODES] = { L"файл (playbin2)", L"поток (playbin2 appsrc)",
-                                                 L"поток (appsrc ! omxdecoder ! ddrawsink)", L"поток avcC" };
-    wchar_t dir[MAX_PATH], why[120] = L"";
-    Dir(dir);
-    Stop();
-    Log(L"режим: %s", kNames[mode]);
-    if (FeedLoad(Log, why, 120) && FeedStart((FeedMode)mode, s_video, dir, why, 120)) {
-        s_mode = mode;
-        _snwprintf(s_line, 160, L"%s: запущено, цифры через 2 с", kNames[mode]);
-    } else {
-        Log(L"не запустилось: %s", why);
-        _snwprintf(s_line, 160, L"%s: %s", kNames[mode], why);
-    }
-}
-
-static void Tap(int x, int y)
-{
-    for (int i = 0; i < kButtons; i++) {
-        RECT b;
-        ButtonRect(i, &b);
-        POINT p = { x, y };
-        if (!PtInRect(&b, p))
-            continue;
-        if (i < FEED_MODES)
-            Start(i);
-        else
-            Stop();
-        if (i == kButtons - 1) {
-            ShowWindow(s_own, SW_HIDE);
-            VhapSend(s_addon.vh, s_addon.self, L"back");
-        }
-        if (i == FEED_MODES)
-            wcscpy(s_line, L"Остановлено");
-        InvalidateRect(s_own, NULL, FALSE);
-    }
-}
-
-static void Stats()
+static void Stats()   // the video's numbers into the log while it shows
 {
     FeedPoll();
-    if (s_mode < 0)
+    if (!s_aaLive)
         return;
     FeedStats st;
     FeedTake(&st);
-    _snwprintf(s_line, 160, L"подано %d, показано %d за 2 с (%d к/с), задержка %u / макс %u мс, ЦП %d%%", st.pushed,
-               st.shown, st.shown / 2, st.latAvg, st.latMax, st.cpu);
-    Log(L"%s", s_line);
-    RECT r = { 0, kBarY, 800, kBarY + 34 };
-    InvalidateRect(s_own, &r, FALSE);
+    Log(L"AA: подано %d, показано %d за 2 с (%d к/с), задержка %u / макс %u мс, ЦП %d%%", st.pushed, st.shown,
+        st.shown / 2, st.latAvg, st.latMax, st.cpu);
 }
 
 static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -325,13 +287,26 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
-        PaintBar(dc);
+        PaintIdle(dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
-    case WM_LBUTTONUP:
-        Tap((short)LOWORD(lp), (short)HIWORD(lp));
+    case WM_WINDOWPOSCHANGED: {   // shown by VestaHome (its icon) or hidden (MUTE twice: no "screen.close" then)
+        const WINDOWPOS* w = (const WINDOWPOS*)lp;
+        if (w->flags & SWP_SHOWWINDOW)
+            ShowVideo();
+        else if (w->flags & SWP_HIDEWINDOW)
+            HideVideo();
+        break;
+    }
+    case WM_LBUTTONUP: {
+        POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        if (!s_aaLive && PtInRect(&kBack, p)) {
+            ShowWindow(s_own, SW_HIDE);
+            VhapSend(s_addon.vh, s_addon.self, L"back");
+        }
         return 0;
+    }
     }
     return DefWindowProc(hwnd, msg, wp, lp);
 }
@@ -345,7 +320,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     if (msg == WM_DESTROY)
-        Stop();   // (before the goodbye)
+        HideVideo();   // (before the goodbye)
     if (VhapAddonMsg(&s_addon, msg, wp, lp))
         return msg == WM_COPYDATA;
     return msg == WM_TIMER ? 0 : DefWindowProc(hwnd, msg, wp, lp);
@@ -373,7 +348,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
         return 0;   // one copy
     s_addon.self = Window(inst, WndProc, L"VestaAuto_Wnd", WS_POPUP, 1, NULL);
     s_own = Window(inst, OwnProc, L"VestaAutoOwn_Wnd", WS_POPUP | WS_CLIPCHILDREN, 480, NULL);
-    s_video = Window(inst, VideoProc, L"VestaAutoVideo_Wnd", WS_CHILD | WS_VISIBLE, kVideoH, s_own);
+    s_video = Window(inst, VideoProc, L"VestaAutoVideo_Wnd", WS_CHILD, 480, s_own);   // (shown with a session)
     s_aa = (AaSession*)malloc(sizeof(AaSession));
     if (!s_addon.self || !s_own || !s_video || !s_aa)
         return 1;

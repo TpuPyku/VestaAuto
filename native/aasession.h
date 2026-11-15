@@ -57,6 +57,9 @@ bool AaConnect(AaSession* s, const void* seed, int seedLen);
 void AaRun(AaSession* s);
 // A touch on the screen (800 x 480): AA_PRESS / AA_DRAG / AA_RELEASE; from any thread.
 void AaSendTouch(AaSession* s, int x, int y, int action);
+// The video's focus (2026-11-15, the user: back to VestaHome without the cable out): away - the phone may stop sending;
+// back - it starts again with its codec's set and a key frame. From any thread.
+void AaSendFocus(AaSession* s, bool on);
 void AaClose(AaSession* s);
 
 #endif
