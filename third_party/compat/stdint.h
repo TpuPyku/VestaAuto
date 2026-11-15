@@ -1,4 +1,4 @@
-/* stdint.h for Visual Studio 2005 (it has none). Only what BearSSL needs. */
+/* stdint.h for Visual Studio 2005 (it has none). Only what BearSSL and qrcodegen need. */
 #ifndef COMPAT_STDINT_H
 #define COMPAT_STDINT_H
 typedef signed char        int8_t;
@@ -17,4 +17,8 @@ typedef unsigned int       uintptr_t;
 #define UINT32_C(x) (x ## U)
 #define UINT64_C(x) (x ## ULL)
 #define INT64_C(x)  (x ## LL)
+#define INT16_MAX   32767   /* for qrcodegen; SIZE_MAX too (the PC's limits.h has it, the CE SDK's not) */
+#ifndef SIZE_MAX
+#define SIZE_MAX    (~(size_t)0)
+#endif
 #endif

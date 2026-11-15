@@ -10,13 +10,15 @@
 #include "gstfeed.h"
 #include "aasession.h"
 #include "aasound.h"
+#include "aasplash.h"
+#include "aaqr.h"
 
-static const wchar_t* kVer = L"0.8";
-enum { TIMER_STATS = 2, kFindMs = 3000, kStatsMs = 2000 };
+static const wchar_t* kVer = L"0.9";
+enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.8", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.9", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
@@ -51,10 +53,22 @@ static void Log(const wchar_t* fmt, ...)
 
 // ---- VestaHome
 
+// ---- the support splash (aasplash.h): VestaHome's "welcome" says support= and the unit's ID; the speed - its "gps" /
+// "car" (subscribed)
+static bool       s_support;
+static wchar_t    s_unit[24] = L"—";
+static int        s_speed = -1;      // km/h, -1 not known
+static SplashKind s_splash;          // shown now (SPLASH_NONE: not)
+static bool       s_splashShown;     // in this session already
+static DWORD      s_splashAt;
+static unsigned   s_meme;
+static const RECT kSplashOk = { 310, 380, 520, 444 }, kSplashCancel = { 560, 380, 770, 444 };
+
 static void Declare()
 {
     VhapSend(s_addon.vh, s_addon.self, L"screen\tid=auto\ttitle=Android Auto\ticon=androidauto\tnav=1\town=1");
     VhapSend(s_addon.vh, s_addon.self, L"window\tscreen=auto\thwnd=%08X", (unsigned)(UINT_PTR)s_own);
+    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car");
 }
 
 // ---- Android Auto by cable (step 3, 2026-11-15; the user: the cable gives Android Auto while this screen is open,
@@ -79,9 +93,11 @@ static void HoldCable(bool on)
     }
 }
 
+static bool SplashStart();
+
 static void ShowVideo()   // the session's video on our screen; the phone told to send (a key frame first)
 {
-    if (s_aaLive || !s_session)
+    if (s_aaLive || !s_session || SplashStart())
         return;
     wchar_t why[120] = L"";
     s_aaLive = FeedStart(FEED_LIVE, s_video, L"", why, 120);
@@ -105,10 +121,59 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
     Log(L"AA: экран убран, сеанс держится (значок Android Auto вернёт)");
 }
 
+static void SplashStop()   // its timer and look gone (the screen hidden, the session over)
+{
+    if (s_splash == SPLASH_NONE)
+        return;
+    s_splash = SPLASH_NONE;
+    KillTimer(s_own, TIMER_SPLASH);
+    InvalidateRect(s_own, NULL, FALSE);
+}
+
+// Once a session, before its video: none with the support license; the phone's frames meanwhile go nowhere
+static bool SplashStart()
+{
+    if (s_splashShown)
+        return false;
+    s_splashShown = true;
+    s_splash = SplashFor(s_support, s_speed);
+    if (s_splash == SPLASH_NONE)
+        return false;
+    s_splashAt = GetTickCount();
+    s_meme = s_splashAt / 7;
+    SetTimer(s_own, TIMER_SPLASH, 500, NULL);
+    InvalidateRect(s_own, NULL, FALSE);
+    Log(L"AA: заставка поддержки (%s, скорость %d)", s_splash == SPLASH_TIMED ? L"в движении, 5 с" : L"вопрос", s_speed);
+    return true;
+}
+
+static void SplashEnd(bool go)   // OK / its time out: the phone's screen; Cancel: back to VestaHome (the session stays)
+{
+    SplashStop();
+    Log(L"AA: заставка - %s", go ? L"дальше" : L"отмена");
+    if (!go) {
+        ShowWindow(s_own, SW_HIDE);
+        VhapSend(s_addon.vh, s_addon.self, L"back");
+        return;
+    }
+    bool sent = s_aa->frames > 0;   // (its frames went nowhere meanwhile: the phone asked again - a key frame first)
+    ShowVideo();
+    if (sent) {
+        AaSendFocus(s_aa, false);
+        AaSendFocus(s_aa, true);
+    }
+}
+
 static void Receive(const wchar_t* cmd)
 {
+    wchar_t v[24];
     if (!wcsncmp(cmd, L"welcome", 7)) {
+        s_support = VhapField(cmd, L"support", v, 4) && v[0] == L'1';
+        if (VhapField(cmd, L"unit", v, 24) && v[0])
+            wcscpy(s_unit, v);
         Declare();
+    } else if ((!wcsncmp(cmd, L"gps", 3) || !wcsncmp(cmd, L"car", 3)) && VhapField(cmd, L"speed", v, 8)) {
+        s_speed = _wtoi(v);
     } else if (!wcsncmp(cmd, L"quit", 4)) {
         DestroyWindow(s_addon.self);
     } else if (!wcsncmp(cmd, L"screen.open", 11)) {
@@ -262,12 +327,14 @@ static void AaScreen(bool on)
     if (on) {
         s_session = true;
         s_refocus = false;
+        s_splashShown = false;
         if (IsWindowVisible(s_own))
             ShowVideo();
         return;
     }
     bool front = IsWindowVisible(s_own) != FALSE;
     HideVideo();
+    SplashStop();
     SoundOff();
     s_session = false;
     wcscpy(s_line, L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
@@ -335,6 +402,61 @@ static void OverUs()
         GetForegroundWindow() == s_own ? L"" : L"; впереди не наше");
 }
 
+static HFONT Font(int h, int weight)
+{
+    LOGFONT lf;
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = -h;
+    lf.lfWeight = weight;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    return CreateFontIndirect(&lf);
+}
+
+static void Text(HDC dc, const wchar_t* s, int l, int t, int r, int b, int h, int weight, COLORREF c, UINT how)
+{
+    HFONT f = Font(h, weight), was = (HFONT)SelectObject(dc, f);
+    SetTextColor(dc, c);
+    RECT rc = { l, t, r, b };
+    DrawText(dc, s, -1, &rc, how);
+    SelectObject(dc, was);
+    DeleteObject(f);
+}
+
+static void Button(HDC dc, const RECT& r, const wchar_t* s, COLORREF bg)
+{
+    HBRUSH b = CreateSolidBrush(bg);
+    FillRect(dc, &r, b);
+    DeleteObject(b);
+    Text(dc, s, r.left, r.top, r.right, r.bottom, 24, 700, RGB(243, 241, 236), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+static void PaintSplash(HDC dc)   // the QR code on the left (boosty), the text on the right, OK / Cancel or the time
+{
+    RECT r = { 0, 0, 800, 480 };
+    HBRUSH bg = CreateSolidBrush(RGB(23, 25, 28));
+    FillRect(dc, &r, bg);
+    DeleteObject(bg);
+    SetBkMode(dc, TRANSPARENT);
+    QrDraw(dc, 30, 70, 7, "https://boosty.to/vesta_home");
+    Text(dc, L"Android Auto — бесплатно", 310, 50, 790, 95, 30, 700, RGB(243, 241, 236), DT_LEFT | DT_SINGLELINE);
+    Text(dc, SplashMeme(s_meme), 310, 105, 780, 195, 22, 400, RGB(232, 140, 60), DT_LEFT | DT_WORDBREAK);
+    Text(dc, L"Поддержать проект: boosty.to/vesta_home", 310, 205, 790, 240, 22, 400, RGB(243, 241, 236),
+         DT_LEFT | DT_SINGLELINE);
+    wchar_t s[120];
+    _snwprintf(s, 120, L"ID этой ГУ: %s", s_unit);
+    Text(dc, s, 310, 245, 790, 280, 22, 700, RGB(243, 241, 236), DT_LEFT | DT_SINGLELINE);
+    Text(dc, L"Укажите ID в сообщении — пришлю ключ VestaLicense.key (в папку VestaHome), и заставки больше не будет.",
+         310, 285, 780, 360, 18, 400, RGB(163, 168, 176), DT_LEFT | DT_WORDBREAK);
+    if (s_splash == SPLASH_ASK) {
+        Button(dc, kSplashOk, L"Продолжить", RGB(200, 110, 40));
+        Button(dc, kSplashCancel, L"Отмена", RGB(52, 56, 63));
+        return;
+    }
+    DWORD left = kSplashMs - (GetTickCount() - s_splashAt);
+    _snwprintf(s, 120, L"Экран телефона через %u с", left > kSplashMs ? 0 : (left + 999) / 1000);
+    Text(dc, s, 310, 390, 790, 440, 22, 400, RGB(163, 168, 176), DT_LEFT | DT_SINGLELINE);
+}
+
 static void Stats()   // the video's numbers into the log while it shows
 {
     FeedPoll();
@@ -353,20 +475,37 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
-        PaintIdle(dc);
+        if (s_splash != SPLASH_NONE)
+            PaintSplash(dc);
+        else
+            PaintIdle(dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_WINDOWPOSCHANGED: {   // shown by VestaHome (its icon) or hidden (MUTE twice: no "screen.close" then)
         const WINDOWPOS* w = (const WINDOWPOS*)lp;
-        if (w->flags & SWP_SHOWWINDOW)
+        if (w->flags & SWP_SHOWWINDOW) {
             ShowVideo();
-        else if (w->flags & SWP_HIDEWINDOW)
+        } else if (w->flags & SWP_HIDEWINDOW) {
+            if (s_splash != SPLASH_NONE)   // (away during the splash: the phone's screen next time, no splash again)
+                SplashStop();
             HideVideo();
+        }
         break;
     }
+    case WM_TIMER:
+        if (wp == TIMER_SPLASH && s_splash == SPLASH_TIMED && GetTickCount() - s_splashAt >= kSplashMs)
+            SplashEnd(true);
+        else if (wp == TIMER_SPLASH)
+            InvalidateRect(hwnd, NULL, FALSE);   // (the seconds left)
+        return 0;
     case WM_LBUTTONUP: {
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        if (s_splash == SPLASH_ASK) {
+            if (PtInRect(&kSplashOk, p) || PtInRect(&kSplashCancel, p))
+                SplashEnd(PtInRect(&kSplashOk, p) != FALSE);
+            return 0;
+        }
         if (!s_aaLive && PtInRect(&kBack, p)) {
             ShowWindow(s_own, SW_HIDE);
             VhapSend(s_addon.vh, s_addon.self, L"back");
@@ -408,12 +547,55 @@ static HWND Window(HINSTANCE inst, WNDPROC proc, const wchar_t* cls, DWORD style
     return CreateWindow(cls, cls, style, 0, 0, 800, h, parent, NULL, inst, NULL);
 }
 
+#ifndef UNDER_CE
+// PC only: "VestaAutoPC.exe splash <kind 1|2> <file.bmp>" - the support splash drawn into a picture (its look checked
+// without a phone), then out
+static int SplashShot(const wchar_t* cmd)
+{
+    wchar_t path[MAX_PATH];
+    int kind = 0;
+    if (swscanf(cmd, L"splash %d %259s", &kind, path) != 2)
+        return -1;
+    s_splash = (SplashKind)kind;
+    s_splashAt = GetTickCount();
+    wcscpy(s_unit, L"VH-EQFK3-005Z8");
+    HDC dc = CreateCompatibleDC(NULL);
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = 800;
+    bi.bmiHeader.biHeight = 480;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 24;
+    void* bits;
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    SelectObject(dc, bmp);
+    PaintSplash(dc);
+    GdiFlush();
+    BITMAPFILEHEADER fh = { 0x4D42, 0, 0, 0, sizeof(fh) + sizeof(bi.bmiHeader) };
+    DWORD size = 800 * 480 * 3, put;
+    fh.bfSize = fh.bfOffBits + size;
+    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(f, &fh, sizeof(fh), &put, NULL);
+    WriteFile(f, &bi.bmiHeader, sizeof(bi.bmiHeader), &put, NULL);
+    WriteFile(f, bits, size, &put, NULL);
+    CloseHandle(f);
+    DeleteDC(dc);
+    DeleteObject(bmp);
+    return 0;
+}
+#endif
+
 #ifdef UNDER_CE
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
 #else
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
 #endif
 {
+#ifndef UNDER_CE
+    if (!wcsncmp(cmd, L"splash", 6))
+        return SplashShot(cmd);
+#endif
     if (FindWindow(L"VestaAuto_Wnd", NULL))
         return 0;   // one copy
     s_addon.self = Window(inst, WndProc, L"VestaAuto_Wnd", WS_POPUP, 1, NULL);
