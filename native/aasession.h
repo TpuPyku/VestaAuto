@@ -1,0 +1,62 @@
+// aasession.h - an Android Auto session on the head unit (step 3, 2026-11-15), as the PC bench's (tools/aa_bench.py,
+// proved with a phone 2026-11-13): the version, TLS (aatls), then the phone's messages answered - the services offered,
+// each channel opened, the video set up and focused, its frames given out (Annex B access units) and acknowledged,
+// sensors started; sound and the microphone answered, nothing played yet. The phone's bytes come and go through a link
+// (on the unit: AOA1: of VestaTether.dll), so the session runs on the PC against a made-up phone too.
+#ifndef AASESSION_H
+#define AASESSION_H
+
+#include <windows.h>
+#include "aaproto.h"
+#include "aatls.h"
+
+struct AaLink {   // the phone's bytes
+    void* ctx;
+    int  (*read)(void* ctx, u8* buf, int cap);         // > 0 bytes, 0 nothing yet, < 0 the phone gone
+    bool (*write)(void* ctx, const u8* buf, int len);  // false - gone
+};
+
+typedef void (*AaVideoFn)(void* ctx, const u8* au, int len);   // one access unit (the codec's set before the first)
+typedef void (*AaLogFn)(const wchar_t* fmt, ...);
+
+enum { AA_JOIN_SMALL = 16384, AA_JOIN_VIDEO = 262144, AA_CHANNELS = 8, AA_CONFIG_MAX = 512 };
+
+struct AaJoin {   // a channel's message, its frames' plain bytes put together
+    u8*  base;    // the allocation: AA_CONFIG_MAX bytes of room before buf (the video's set goes there)
+    u8*  buf;
+    int  len, cap;
+    bool over;    // more than buf holds: the message dropped (a frame still acknowledged)
+};
+
+struct AaSession {
+    AaLink           link;
+    AaVideoFn        video;
+    void*            videoCtx;
+    AaLogFn          log;
+    AaTls            tls;
+    CRITICAL_SECTION lock;        // the TLS and the link's writes: the session's thread and the touches
+    bool             lockOn;
+    bool             ready;       // TLS done: messages may be sent
+    u8               in[65536 + 8];
+    int              inLen;
+    u8               plain[65536];
+    u8               rec[24000], frame[24004];   // a message of ours: records, then its frame
+    AaJoin           join[AA_CHANNELS];
+    u8               config[AA_CONFIG_MAX];      // the video's SPS/PPS (a message without a timestamp), before the next frame
+    int              configLen;
+    int              videoSession, audioSession[AA_CHANNELS], frames;
+    volatile bool    stop;
+};
+
+// Set up: the link, where the video goes, the log; the unit's certificate and key (PEM). false: not usable.
+bool AaOpen(AaSession* s, const AaLink& link, AaVideoFn video, void* videoCtx, AaLogFn log, const char* certPem,
+            int certLen, const char* keyPem, int keyLen);
+// The version and TLS: false - the phone said no, broke off or was gone.
+bool AaConnect(AaSession* s, const void* seed, int seedLen);
+// The phone's messages until it is gone (or s->stop): the reason in the log.
+void AaRun(AaSession* s);
+// A touch on the screen (800 x 480): AA_PRESS / AA_DRAG / AA_RELEASE; from any thread.
+void AaSendTouch(AaSession* s, int x, int y, int action);
+void AaClose(AaSession* s);
+
+#endif

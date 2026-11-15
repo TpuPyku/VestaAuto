@@ -14,34 +14,41 @@ cd /d "%~dp0"
 set CORE=%~dp0..\..\VestaCore
 if not exist "%CORE%\vhap.cpp" set CORE=%~dp0..\core
 echo === VestaCore: %CORE%
-set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp"
+set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aaproto.cpp aatls.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp"
+set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aaproto.obj aatls.obj vhap.obj vlogdir.obj
+set BR=..\third_party\bearssl-0.6
 if not exist obj\arm mkdir obj\arm
 if not exist obj\pc  mkdir obj\pc
 if not exist "%OUT%" mkdir "%OUT%"
+if not exist obj\bearssl_arm.lib call .\build_bearssl.bat || goto fail
 
 echo === ARM (Windows CE)
-"%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /W3 /GS- /TP /c %SRC% /Foobj\arm\ /I"%CORE%" ^
+"%VC%\ce\bin\x86_arm\cl.exe" /nologo /O2 /W3 /GS- /TP /c %SRC% /Foobj\arm\ /I"%CORE%" /I"%BR%\inc" /I..\third_party\compat ^
   /DUNICODE /D_UNICODE /DUNDER_CE=0x420 /D_WIN32_WCE=0x420 /DWINCE /DARM /D_ARM_ /DARMV4 /DNDEBUG ^
   /I"%SDK%\Include" /I"%VC%\ce\include"
 if errorlevel 1 goto fail
-"%VC%\ce\bin\x86_arm\link.exe" /nologo /SUBSYSTEM:WINDOWSCE,4.20 /MACHINE:ARM /OUT:"%OUT%\VestaAuto.exe" ^
-  obj\arm\vestaauto.obj obj\arm\gstfeed.obj obj\arm\h264au.obj obj\arm\vhap.obj obj\arm\vlogdir.obj ^
-  /LIBPATH:"%SDK%\Lib\armv4" /LIBPATH:"%VC%\ce\lib\armv4" coredll.lib corelibc.lib /NODEFAULTLIB:oldnames.lib
-if errorlevel 1 goto fail
+pushd obj\arm
+"%VC%\ce\bin\x86_arm\link.exe" /nologo /SUBSYSTEM:WINDOWSCE,4.20 /MACHINE:ARM /OUT:"..\..\%OUT%\VestaAuto.exe" ^
+  %OBJS% ..\bearssl_arm.lib ^
+  /LIBPATH:"%SDK%\Lib\armv4" /LIBPATH:"%VC%\ce\lib\armv4" coredll.lib corelibc.lib /NODEFAULTLIB:oldnames.lib /NODEFAULTLIB:advapi32.lib
+if errorlevel 1 (popd & goto fail)
+popd
 
 echo === x86 (desktop)
-"%VC%\bin\cl.exe" /nologo /O2 /W3 /MT /TP /c %SRC% /Foobj\pc\ /I"%CORE%" ^
+"%VC%\bin\cl.exe" /nologo /O2 /W3 /MT /TP /c %SRC% /Foobj\pc\ /I"%CORE%" /I"%BR%\inc" /I..\third_party\compat /I..\third_party\compat\pc ^
   /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /I"%VC%\include" /I"%VC%\PlatformSDK\Include"
 if errorlevel 1 goto fail
-"%VC%\bin\link.exe" /nologo /SUBSYSTEM:WINDOWS /OUT:"%OUT%\VestaAutoPC.exe" obj\pc\vestaauto.obj obj\pc\gstfeed.obj ^
-  obj\pc\h264au.obj obj\pc\vhap.obj obj\pc\vlogdir.obj /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" ^
-  user32.lib gdi32.lib kernel32.lib
-if errorlevel 1 goto fail
+pushd obj\pc
+"%VC%\bin\link.exe" /nologo /SUBSYSTEM:WINDOWS /OUT:"..\..\%OUT%\VestaAutoPC.exe" %OBJS% ..\bearssl_pc.lib ^
+  /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" user32.lib gdi32.lib kernel32.lib advapi32.lib
+if errorlevel 1 (popd & goto fail)
+popd
 
 echo === x86 tests
 call .\test_h264au.bat || goto fail
 call .\test_aaproto.bat || goto fail
 call .\test_aatls.bat || goto fail
+call .\test_aasession.bat || goto fail
 echo === OK
 exit /b 0
 :fail

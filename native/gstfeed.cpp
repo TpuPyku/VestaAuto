@@ -66,6 +66,7 @@ static void*     s_src;             // appsrc (ours or playbin2's), not owned
 static HANDLE    s_thread;
 static volatile bool s_stop;
 static FeedMode  s_mode;
+static int       s_liveFrame;       // FEED_LIVE: the frames pushed (their timestamps)
 static u8*       s_data;            // test.h264 whole
 static int       s_size;
 static u8*       s_avc;             // avcC
@@ -431,6 +432,8 @@ static void* Manual(HWND wnd)
 
 static bool Media(FeedMode mode, const wchar_t* dir, char* uri, wchar_t* why, int cap)
 {
+    if (mode == FEED_LIVE)
+        return true;   // (the session's frames)
     wchar_t path[MAX_PATH];
     _snwprintf(path, MAX_PATH, L"%s%s", dir, mode == FEED_FILE ? L"test.mp4" : L"test.h264");
     if (mode == FEED_FILE) {
@@ -469,7 +472,8 @@ bool FeedStart(FeedMode mode, HWND wnd, const wchar_t* dir, wchar_t* why, int ca
     char uri[MAX_PATH * 3] = "appsrc://";
     if (!Media(mode, dir, uri, why, cap))
         return false;
-    s_pipe = mode == FEED_MANUAL || mode == FEED_AVC ? Manual(wnd) : Playbin(wnd, uri);
+    s_liveFrame = 0;
+    s_pipe = mode == FEED_MANUAL || mode == FEED_AVC || mode == FEED_LIVE ? Manual(wnd) : Playbin(wnd, uri);
     if (!s_pipe)
         return Fail(why, cap, L"цепочка GStreamer не создалась");
     if (mode == FEED_PLAYBIN)
@@ -479,7 +483,15 @@ bool FeedStart(FeedMode mode, HWND wnd, const wchar_t* dir, wchar_t* why, int ca
     FeedTake(&dummy);
     if (G.setState(s_pipe, GST_STATE_PLAYING) == 0)
         return Fail(why, cap, L"не запустилась (set_state)");
+    if (mode == FEED_LIVE)
+        return s_src || Fail(why, cap, L"нет appsrc");
     return mode == FEED_FILE || Feeding(why, cap);
+}
+
+void FeedPush(const u8* au, int n)
+{
+    if (s_src && s_mode == FEED_LIVE)
+        Push(au, n, s_liveFrame++);
 }
 
 void FeedStop()

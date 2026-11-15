@@ -1,4 +1,4 @@
-// gstfeed.h - step 1 of Android Auto on the head unit (the user 2026-11-13): can the unit's hardware decoder
+﻿// gstfeed.h - step 1 of Android Auto on the head unit (the user 2026-11-13): can the unit's hardware decoder
 // (MSVDX through the shell's GStreamer 0.10: omxdecoder -> ddrawsink) show a live H.264 stream fed by us, frame by
 // frame, as the phone would send it - and how fast, how late. Three ways, each measured the same.
 #ifndef GSTFEED_H
@@ -6,12 +6,15 @@
 
 #include <windows.h>
 
+typedef unsigned char u8;
+
 enum FeedMode {
     FEED_FILE,     // playbin2 + an mp4 file (what VestaHome's video already does): the reference
     FEED_PLAYBIN,  // playbin2 with uri appsrc:// - our access units into the shell's own chain
     FEED_MANUAL,   // appsrc ! omxdecoder ! ddrawsink, Annex B access units ("framed")
     FEED_AVC,      // the same with codec_data (avcC) and length-prefixed units
-    FEED_MODES
+    FEED_MODES,
+    FEED_LIVE = FEED_MODES   // Android Auto (2026-11-15): FEED_MANUAL's chain, the frames given by FeedPush
 };
 
 struct FeedStats {   // since the last call of FeedStats
@@ -31,5 +34,6 @@ void FeedStop();
 bool FeedRunning();
 void FeedPoll();                 // the bus: errors and warnings to the log, the end of the stream
 void FeedTake(FeedStats* s);     // the numbers since the last call
+void FeedPush(const u8* au, int n);   // FEED_LIVE: one access unit (Annex B), from any one thread
 
 #endif
