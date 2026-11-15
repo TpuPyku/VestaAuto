@@ -1,4 +1,4 @@
-// Android Auto's session (aasession.h) on the PC against a made-up phone in the same process: its TLS a BearSSL
+﻿// Android Auto's session (aasession.h) on the PC against a made-up phone in the same process: its TLS a BearSSL
 // server with the unit's own certificate (..\tools\hu_cert.pem / hu_key.pem, tools/get_cert.py - without them the
 // test says so and passes), its part the bench's phone (2026-11-13): the services asked for, a channel opened, the
 // video set up, started, a frame in two parts with a ping between them, a sensor started.
@@ -41,6 +41,8 @@ static unsigned char         s_sio[BR_SSL_BUFSIZE_BIDI];
 static u8  s_toUnit[400000];        // its bytes not read yet
 static int s_toUnitLen, s_toUnitAt, s_emptyReads;
 static int s_status;                // its version answer's status
+static int s_tlsWrong;              // TLS: 1 - a message of another id instead, 2 - silence
+static int s_drivingKind = -1;      // the driving event's sensor field
 static bool s_tlsUp, s_gone;
 static int s_versionAsks, s_ackSession, s_acks, s_touches, s_touchX, s_touchY, s_pings, s_sensorEvents;
 static bool s_discovered, s_opened, s_openControl, s_setUp, s_focused, s_sensorOk;
@@ -156,11 +158,25 @@ static void VideoFrame()   // the codec's set, then a frame with its timestamp i
     Raw(AA_CH_VIDEO, AA_LAST | AA_ENCRYPTED, rec, n, 0);
 }
 
+struct Heard_ { int ch, id, bl; u8 b[24]; };
+static Heard_ s_log[64];
+static int s_logN;
+static bool s_endWhenEmpty;   // TestRest: the phone only listens; its bytes read, the session ends
+
 static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted message of the unit's, answered
 {
     int id = m[0] << 8 | m[1];
     const u8* body = m + 2;
     int bl = len - 2;
+    if (s_logN < 64) {
+        Heard_& h = s_log[s_logN++];
+        h.ch = ch;
+        h.id = id;
+        h.bl = bl < 24 ? bl : 24;
+        memcpy(h.b, body, h.bl);
+    }
+    if (s_endWhenEmpty)
+        return;
     if (ch == AA_CH_CONTROL && id == AA_DISCOVERY_RESPONSE) {
         s_discovered = bl > 20 && memchr(body, 'V', bl);
         Send(AA_CH_VIDEO, AA_OPEN_REQUEST, (const u8*)"\x08\x00\x10\x03", 4, AA_CONTROL);
@@ -187,6 +203,11 @@ static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted mess
         s_sensorOk = PbGet(body, bl, 1, 9) == 0;
     } else if (ch == AA_CH_SENSOR && id == AA_SENSOR_EVENT) {
         s_sensorEvents++;
+        int at = 0;
+        PbField f;
+        while (PbNext(body, bl, &at, &f))
+            if (f.wire == 2)
+                s_drivingKind = f.field;
         s_gone = true;   // (the script's end: the cable out)
     } else if (ch == AA_CH_INPUT && id == AA_INPUT_EVENT) {
         s_touches++;
@@ -216,6 +237,9 @@ static void Took(const u8* d, int n)   // one frame from the unit
             s_versionAsks++;
             u8 v[6] = { 0, 1, 0, 7, (u8)(s_status >> 8), (u8)s_status };
             Plain(AA_VERSION_RESPONSE, v, 6);
+        } else if (id == AA_SSL_HANDSHAKE && s_tlsWrong) {
+            if (s_tlsWrong == 1)
+                Plain(AA_OPEN_REQUEST, (const u8*)"\x08\x00", 2);
         } else if (id == AA_SSL_HANDSHAKE) {
             ServerIn(f.payload + 2, f.len - 2);
             static u8 out[40000];
@@ -266,7 +290,7 @@ static int PhoneRead(void*, u8* buf, int cap)
             s_toUnitAt = s_toUnitLen = 0;
         return k;
     }
-    return s_gone || ++s_emptyReads > 50 ? -1 : 0;
+    return s_gone || s_endWhenEmpty || ++s_emptyReads > 50 ? -1 : 0;
 }
 
 static void OnVideo(void*, const u8* au, int len)
@@ -325,6 +349,7 @@ static void TestWhole()
     Check(s_acks == 2 && s_ackSession == 5, "video: the codec's set and the frame acknowledged with the session's number");
     Check(s_pings == 1 && s_pingBackLen == 2 && s_pingBack[1] == 0x2A, "a ping between a frame's parts answered");
     Check(s_sensorOk && s_sensorEvents == 1, "sensor: started, its event sent");
+    Check(s_drivingKind == AA_SENSOR_DRIVING, "sensor: the driving status asked - the driving event");
     s_gone = false;   // (the cable back for the touch)
     AaSendTouch(&s_s, 400, 240, AA_PRESS);
     Check(s_touches == 1 && s_touchX == 400 && s_touchY == 240, "a touch reaches the phone where it was");
@@ -345,6 +370,39 @@ static void TestRefused()
     Check(!AaOpen(&s_s, link, OnVideo, NULL, Quiet, "junk", 4, s_key, s_keyLen), "open: no certificate - false");
 }
 
+static void TestTlsRefused()
+{
+    for (int k = 1; k <= 2; k++) {
+        Phone(0);
+        s_tlsWrong = k;
+        Open();
+        Check(!AaConnect(&s_s, "seed", 4) && !s_tlsUp && !s_s.ready,
+              k == 1 ? "TLS: another message instead of the handshake - false" : "TLS: the phone silent - false");
+        AaClose(&s_s);
+    }
+    s_tlsWrong = 0;
+}
+
+static void TestConfigEdge()   // a codec's set of exactly 512 bytes is kept and put before the frame
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_logN = 0;
+    static u8 set[512];
+    memset(set, 0x42, sizeof(set));
+    Send(AA_CH_VIDEO, AA_MEDIA, set, sizeof(set));
+    static const u8 ts[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4 };
+    Send(AA_CH_VIDEO, AA_MEDIA_TS, ts, sizeof(ts));
+    s_endWhenEmpty = true;
+    s_videoAus = 0;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    Check(s_videoAus == 1 && s_videoLen == 512 + 4 && s_video[0] == 0x42 && s_video[512] == 1,
+          "video: a 512-byte set kept, before the frame");
+    AaClose(&s_s);
+}
+
 static void TestBigFrame()
 {
     s_frameLen = 7000;
@@ -355,6 +413,97 @@ static void TestBigFrame()
     Check(s_videoAus == 1 && s_acks == 2, "video: a frame of 7000 bytes given out, acknowledged");
     AaClose(&s_s);
     s_frameLen = 3000;
+}
+
+// ---- the rest of a session's messages (2026-11-15, the mutator's survivors): sound, microphone, keys, focus, night,
+// broken and oversized messages, a channel out of range, a plain message after TLS, shutdown
+
+
+static const Heard_* Got(int ch, int id, int nth = 0)
+{
+    for (int i = 0; i < s_logN; i++)
+        if (s_log[i].ch == ch && s_log[i].id == id && nth-- == 0)
+            return &s_log[i];
+    return NULL;
+}
+
+static void Split(int ch, int id, int len)   // a message of len body bytes in two encrypted frames
+{
+    static u8 plain[40000], rec[60000];
+    plain[0] = (u8)(id >> 8);
+    plain[1] = (u8)id;
+    memset(plain + 2, 0x55, len);
+    int total = 2 + len, half = total / 2;
+    int n = Seal(plain, half, rec);
+    Raw(ch, AA_FIRST | AA_ENCRYPTED, rec, n, total);
+    n = Seal(plain + half, total - half, rec);
+    Raw(ch, AA_LAST | AA_ENCRYPTED, rec, n, 0);
+}
+
+static void TestRest()
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_logN = 0;
+    static const u8 ts4[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9 };
+    Send(AA_CH_MEDIA, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_MEDIA, AA_START, (const u8*)"\x08\x07\x10\x00", 4);
+    Send(AA_CH_MEDIA, AA_MEDIA_TS, ts4, sizeof(ts4));
+    Send(AA_CH_SPEECH, AA_MEDIA, ts4, 4);
+    Send(AA_CH_SYSTEM, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_MIC, AA_MIC_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_INPUT, AA_BINDING_REQUEST, (const u8*)"\x0a\x01\x03", 3);
+    Send(AA_CH_CONTROL, AA_AUDIO_FOCUS_REQUEST, (const u8*)"\x08\x02", 2);
+    Send(AA_CH_CONTROL, AA_NAV_FOCUS_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_VIDEO, AA_VIDEO_FOCUS_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x08\x0A\x10\x00", 4);
+    Send(AA_CH_VIDEO, AA_MEDIA_TS, ts4, 5);          // (shorter than its timestamp)
+    Send(AA_CH_VIDEO, AA_MEDIA_TS, ts4, 8);          // (its timestamp alone: an empty frame given, acknowledged)
+    static u8 big[600];
+    memset(big, 0x67, sizeof(big));
+    Send(AA_CH_VIDEO, AA_MEDIA, big, sizeof(big));   // (a codec's set too big to keep)
+    Send(AA_CH_VIDEO, AA_MEDIA_TS, ts4, sizeof(ts4));
+    Split(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, 17000);   // (more than a small channel joins)
+    Send(9, AA_PING_REQUEST, (const u8*)"\x08\x01", 2);    // (no such channel)
+    u8 one[1] = { 0x00 };
+    Raw(AA_CH_CONTROL, AA_FIRST | AA_LAST, one, 1, 0);      // (no id: plain, one byte)
+    Plain(AA_PING_REQUEST, (const u8*)"\x08\x05", 2);       // (plain after TLS)
+    Send(AA_CH_CONTROL, AA_SHUTDOWN_REQUEST, (const u8*)"\x08\x00", 2);
+    Send(AA_CH_CONTROL, AA_PING_REQUEST, (const u8*)"\x08\x09", 2);   // (after the shutdown: not answered)
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    const Heard_* h;
+    Check(Got(AA_CH_MEDIA, AA_SETUP_RESPONSE) && Got(AA_CH_SYSTEM, AA_SETUP_RESPONSE), "sound: each channel set up");
+    h = Got(AA_CH_MEDIA, AA_MEDIA_ACK);
+    Check(h && PbGet(h->b, h->bl, 1, 99) == 7, "sound: its frame acknowledged with its own session");
+    h = Got(AA_CH_SPEECH, AA_MEDIA_ACK);
+    Check(h && PbGet(h->b, h->bl, 1, 99) == 0, "sound: a frame without a timestamp acknowledged too");
+    Check(Got(AA_CH_MIC, AA_MIC_RESPONSE) != NULL, "microphone: answered");
+    Check(Got(AA_CH_INPUT, AA_BINDING_RESPONSE) != NULL, "keys: the binding answered");
+    h = Got(AA_CH_CONTROL, AA_AUDIO_FOCUS_RESPONSE);
+    Check(h && PbGet(h->b, h->bl, 1, 99) == 2, "audio focus: a transient one given as transient");
+    Check(Got(AA_CH_CONTROL, AA_NAV_FOCUS_RESPONSE) != NULL, "navigation focus: answered");
+    Check(Got(AA_CH_VIDEO, AA_VIDEO_FOCUS) != NULL, "video focus asked: given");
+    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT);
+    bool night = false;
+    if (h) {
+        int at = 0;
+        PbField f;
+        while (PbNext(h->b, h->bl, &at, &f))
+            night = night || (f.field == AA_SENSOR_NIGHT && f.wire == 2 && PbGet(f.data, f.len, 1, 9) == 0);
+    }
+    Check(Got(AA_CH_SENSOR, AA_SENSOR_START_RESPONSE) && night, "sensor night: started, a night event (day) sent");
+    Check(Got(AA_CH_SENSOR, AA_SENSOR_START_RESPONSE, 1) == NULL, "a message over a small channel's room: dropped");
+    Check(s_videoAus == 2 && s_videoLen == (int)sizeof(ts4) - 8, "video: a frame shorter than its timestamp - none; "
+          "a codec's set too big - not put before the next");
+    Check(Got(AA_CH_VIDEO, AA_MEDIA_ACK, 2) && !Got(AA_CH_VIDEO, AA_MEDIA_ACK, 3),
+          "video: the set and the frame acknowledged, the short one not");
+    h = Got(AA_CH_CONTROL, AA_PING_RESPONSE);
+    Check(h && h->bl == 2 && h->b[1] == 5, "a plain message after TLS still answered; a channel out of range skipped");
+    Check(Got(AA_CH_CONTROL, AA_PING_RESPONSE, 1) == NULL, "shutdown: the session stops, nothing after it answered");
+    AaClose(&s_s);
 }
 
 int main()
@@ -368,6 +517,9 @@ int main()
     TestWhole();
     TestRefused();
     TestBigFrame();
+    TestRest();
+    TestTlsRefused();
+    TestConfigEdge();
     printf("test_aasession: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

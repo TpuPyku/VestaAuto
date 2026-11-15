@@ -296,6 +296,8 @@ static void Message(AaSession* s, int ch, u8* m, int len)
 // A frame's plain bytes into its channel's message; the message handled at its last frame
 static void Join(AaSession* s, const AaFrame& f, const u8* plain, int n)
 {
+    if (f.channel >= AA_CHANNELS)
+        return;   // (no such service: its bytes were still decrypted - one stream of records)
     AaJoin& j = s->join[f.channel];
     if (f.flags & AA_FIRST)
         j.len = 0, j.over = false;
@@ -317,8 +319,6 @@ static void Join(AaSession* s, const AaFrame& f, const u8* plain, int n)
 // Each frame decrypted at once, in the order they came (one stream of records: the bench's lesson 2026-11-13)
 static bool Frame(AaSession* s, const AaFrame& f)
 {
-    if (f.channel >= AA_CHANNELS)
-        return true;
     if (!(f.flags & AA_ENCRYPTED)) {
         Join(s, f, f.payload, f.len);
         return true;
