@@ -1,4 +1,4 @@
-// aasession.cpp - an Android Auto session on the head unit (aasession.h), the PC bench's (tools/aa_bench.py) in C++.
+﻿// aasession.cpp - an Android Auto session on the head unit (aasession.h), the PC bench's (tools/aa_bench.py) in C++.
 #include "aasession.h"
 #include <string.h>
 #include <stdlib.h>
