@@ -12,13 +12,14 @@
 #include "aasound.h"
 #include "aasplash.h"
 #include "aaqr.h"
+#include "vlicense.h"
 
-static const wchar_t* kVer = L"0.9";
+static const wchar_t* kVer = L"1.0";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=0.9", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.0", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
@@ -53,8 +54,9 @@ static void Log(const wchar_t* fmt, ...)
 
 // ---- VestaHome
 
-// ---- the support splash (aasplash.h): VestaHome's "welcome" says support= and the unit's ID; the speed - its "gps" /
-// "car" (subscribed)
+// ---- the support splash (aasplash.h): the license checked here, not taken from VestaHome (the user 2026-11-15: open
+// VestaHome could be made to say "support=1"; VestaAuto is closed) - the unit's ID and VestaLicense.key (VestaCore
+// vlicense: in VestaHome's folder or beside us); the speed - VestaHome's "gps" / "car" (subscribed)
 static bool       s_support;
 static wchar_t    s_unit[24] = L"—";
 static int        s_speed = -1;      // km/h, -1 not known
@@ -121,6 +123,19 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
     Log(L"AA: экран убран, сеанс держится (значок Android Auto вернёт)");
 }
 
+static void SupportCheck()   // at the start
+{
+    LicenseUnitId(s_unit);
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileName(NULL, path, MAX_PATH);
+    while (n && path[n - 1] != L'\\')
+        n--;
+    wcscpy(path + n, L"VestaLicense.key");
+    s_support = LicenseFileValid(L"\\SDMMC\\VestaHome\\VestaLicense.key", s_unit, NULL) ||
+                LicenseFileValid(path, s_unit, NULL);
+    Log(L"AA: ID ГУ %s, ключ поддержки %s", s_unit, s_support ? L"есть" : L"нет");
+}
+
 static void SplashStop()   // its timer and look gone (the screen hidden, the session over)
 {
     if (s_splash == SPLASH_NONE)
@@ -168,9 +183,6 @@ static void Receive(const wchar_t* cmd)
 {
     wchar_t v[24];
     if (!wcsncmp(cmd, L"welcome", 7)) {
-        s_support = VhapField(cmd, L"support", v, 4) && v[0] == L'1';
-        if (VhapField(cmd, L"unit", v, 24) && v[0])
-            wcscpy(s_unit, v);
         Declare();
     } else if ((!wcsncmp(cmd, L"gps", 3) || !wcsncmp(cmd, L"car", 3)) && VhapField(cmd, L"speed", v, 8)) {
         s_speed = _wtoi(v);
@@ -605,7 +617,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     if (!s_addon.self || !s_own || !s_video || !s_aa)
         return 1;
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
-    Log(L"=== VestaAuto %s запущен", kVer);   // (GStreamer loaded at the first mode: its 0.7 s and memory)
+    Log(L"=== VestaAuto %s запущен", kVer);
+    SupportCheck();   // (GStreamer loaded at the first mode: its 0.7 s and memory)
     VhapHello(&s_addon);
     SetTimer(s_addon.self, VHAP_TIMER_FIND, kFindMs, NULL);
     SetTimer(s_addon.self, TIMER_STATS, kStatsMs, NULL);
