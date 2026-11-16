@@ -14,12 +14,12 @@
 #include "aaqr.h"
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.1";
+static const wchar_t* kVer = L"1.2";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.1", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.2", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
@@ -28,7 +28,7 @@ static wchar_t s_line[160] = L"Подключите телефон кабеле�
 static void Log(const wchar_t* fmt, ...)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
-    if (GetFileAttributes(L"\\SDMMC\\VestaLogs.off") != 0xFFFFFFFF || !LogDir(dir, NULL))
+    if (GetFileAttributes(L"\\SDMMC\\VestaLogs.on") == 0xFFFFFFFF || !LogDir(dir, NULL))
         return;
     _snwprintf(path, MAX_PATH, L"%sVestaAuto.log", dir);
     wchar_t s[400];
