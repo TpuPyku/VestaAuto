@@ -67,6 +67,9 @@ void AaSendTouch(AaSession* s, int x, int y, int action);
 // The video's focus (2026-11-15, the user: back to VestaHome without the cable out): away - the phone may stop sending;
 // back - it starts again with its codec's set and a key frame. From any thread.
 void AaSendFocus(AaSession* s, bool on);
+// The sound gone to another source (MODE to the radio, VestaHome's "sound.lost"): the phone is told it lost the
+// audio focus - it pauses its music; it asks for the focus again when played. From any thread.
+void AaSendAudioLoss(AaSession* s);
 void AaClose(AaSession* s);
 
 #endif

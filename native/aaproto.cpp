@@ -352,10 +352,15 @@ void AaPingResponse(AaBuf* b, const u8* request, int len)
     AaBytes(b, request, len);   // (the same timestamp field back)
 }
 
-void AaAudioFocusResponse(AaBuf* b, int focusType)
+void AaAudioFocusState(AaBuf* b, int state)
 {
-    AaMessage(b, AA_AUDIO_FOCUS_RESPONSE);   // release -> loss, transient -> transient, the rest -> gain
-    PbUint(b, 1, focusType == 4 ? 3 : focusType == 2 ? 2 : 1);
+    AaMessage(b, AA_AUDIO_FOCUS_RESPONSE);
+    PbUint(b, 1, state);
+}
+
+void AaAudioFocusResponse(AaBuf* b, int focusType)   // release -> loss, transient -> transient, the rest -> gain
+{
+    AaAudioFocusState(b, focusType == 4 ? 3 : focusType == 2 ? 2 : 1);
 }
 
 void AaNavFocusResponse(AaBuf* b)

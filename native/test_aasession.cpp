@@ -408,6 +408,10 @@ static void TestWhole()
     const Heard_* off = Got(AA_CH_VIDEO, AA_VIDEO_FOCUS), *on = Got(AA_CH_VIDEO, AA_VIDEO_FOCUS, 1);
     Check(off && on && PbGet(off->b, off->bl, 1, 0) == 2 && PbGet(on->b, on->bl, 1, 0) == 1,
           "focus: away (VestaHome in front) then back - the phone told each");
+    s_logN = 0;
+    AaSendAudioLoss(&s_s);
+    const Heard_* lost = Got(AA_CH_CONTROL, AA_AUDIO_FOCUS_RESPONSE);
+    Check(lost && PbGet(lost->b, lost->bl, 1, 0) == 3, "sound: another source (MODE) - the phone told it lost focus");
     AaClose(&s_s);
 }
 

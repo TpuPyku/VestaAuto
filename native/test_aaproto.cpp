@@ -153,6 +153,8 @@ static void TestMessages()
     Check(Is(s_b, "0013 0803"), "audio focus: release -> loss");
     AaAudioFocusResponse(Fresh(), 2);
     Check(Is(s_b, "0013 0802"), "audio focus: transient -> transient");
+    AaAudioFocusState(Fresh(), 3);
+    Check(Is(s_b, "0013 0803"), "audio focus told: loss");
     AaNavFocusResponse(Fresh());
     Check(Is(s_b, "000e 0802"), "navigation focus");
     AaMicResponse(Fresh());

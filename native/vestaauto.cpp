@@ -14,12 +14,12 @@
 #include "aaqr.h"
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.2";
+static const wchar_t* kVer = L"1.3";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.2", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.3", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
@@ -195,6 +195,11 @@ static void Receive(const wchar_t* cmd)
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
         HideVideo();
         HoldCable(false);
+    } else if (!wcsncmp(cmd, L"sound.lost", 10)) {   // MODE to another source: the phone pauses its music
+        VhapField(cmd, L"src", v, 8);
+        Log(L"AA: звук ушёл на источник MCU %s - телефону «фокус потерян»", v);
+        if (s_session)
+            AaSendAudioLoss(s_aa);
     }
 }
 

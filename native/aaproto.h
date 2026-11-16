@@ -84,6 +84,8 @@ void AaDrivingStatus(AaBuf* b);
 void AaNight(AaBuf* b, bool on);
 void AaPingResponse(AaBuf* b, const u8* request, int len);
 void AaAudioFocusResponse(AaBuf* b, int focusType);
+// The unit's audio focus told unasked: 1 gain, 2 transient, 3 loss (another source: the phone pauses its music).
+void AaAudioFocusState(AaBuf* b, int state);
 void AaNavFocusResponse(AaBuf* b);
 void AaMicResponse(AaBuf* b);
 void AaBindingResponse(AaBuf* b);

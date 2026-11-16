@@ -392,6 +392,13 @@ void AaSendFocus(AaSession* s, bool on)
     Send(s, AA_CH_VIDEO, r.b);
 }
 
+void AaSendAudioLoss(AaSession* s)
+{
+    Reply r;
+    AaAudioFocusState(&r.b, 3);
+    Send(s, AA_CH_CONTROL, r.b);
+}
+
 void AaSendTouch(AaSession* s, int x, int y, int action)
 {
     Reply r;
