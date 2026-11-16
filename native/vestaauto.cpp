@@ -14,12 +14,12 @@
 #include "aaqr.h"
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.0";
+static const wchar_t* kVer = L"1.1";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.0", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.1", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
@@ -65,6 +65,7 @@ static bool       s_splashShown;     // in this session already
 static DWORD      s_splashAt;
 static unsigned   s_meme;
 static const RECT kSplashOk = { 310, 380, 520, 444 }, kSplashCancel = { 560, 380, 770, 444 };
+static const RECT kSplashLeft = { 310, 390, 790, 440 };   // "Экран телефона через N с" (moving)
 
 static void Declare()
 {
@@ -466,7 +467,8 @@ static void PaintSplash(HDC dc)   // the QR code on the left (boosty), the text 
     }
     DWORD left = kSplashMs - (GetTickCount() - s_splashAt);
     _snwprintf(s, 120, L"Экран телефона через %u с", left > kSplashMs ? 0 : (left + 999) / 1000);
-    Text(dc, s, 310, 390, 790, 440, 22, 400, RGB(163, 168, 176), DT_LEFT | DT_SINGLELINE);
+    Text(dc, s, kSplashLeft.left, kSplashLeft.top, kSplashLeft.right, kSplashLeft.bottom, 22, 400, RGB(163, 168, 176),
+         DT_LEFT | DT_SINGLELINE);
 }
 
 static void Stats()   // the video's numbers into the log while it shows
@@ -485,12 +487,22 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(hwnd, &ps);
+        PAINTSTRUCT ps;   // drawn in memory, then put on the screen at once (the user 2026-11-16: the splash
+        HDC dc = BeginPaint(hwnd, &ps);   // blinked - the background and the QR code's modules were seen drawn)
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, 800, 480);
+        HGDIOBJ old = bmp ? SelectObject(mem, bmp) : NULL;
+        HDC to = bmp ? mem : dc;
         if (s_splash != SPLASH_NONE)
-            PaintSplash(dc);
+            PaintSplash(to);
         else
-            PaintIdle(dc);
+            PaintIdle(to);
+        if (bmp) {
+            BitBlt(dc, 0, 0, 800, 480, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+        }
+        DeleteDC(mem);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -508,8 +520,8 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_SPLASH && s_splash == SPLASH_TIMED && GetTickCount() - s_splashAt >= kSplashMs)
             SplashEnd(true);
-        else if (wp == TIMER_SPLASH)
-            InvalidateRect(hwnd, NULL, FALSE);   // (the seconds left)
+        else if (wp == TIMER_SPLASH && s_splash == SPLASH_TIMED)
+            InvalidateRect(hwnd, &kSplashLeft, FALSE);   // (the seconds left; the question's look does not change)
         return 0;
     case WM_LBUTTONUP: {
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
