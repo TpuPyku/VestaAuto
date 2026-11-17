@@ -43,6 +43,8 @@ struct AaInfo {
                        // 3 paused, b seconds in; PLAY_META a duration s; PHONE a the first call's state (4 incoming,
                        // 1 in a call), b calls; VOICE a 1 start, 2 end
     char text[3][128]; // NAV_TURN road; PLAY_STATE the app; PLAY_META song, artist, album; PHONE number, name
+    const u8* blob;    // PLAY_META the cover (JPEG / PNG bytes), valid only during the call; NULL - none
+    int  blobLen;
 };
 typedef void (*AaInfoFn)(void* ctx, const AaInfo& info);
 

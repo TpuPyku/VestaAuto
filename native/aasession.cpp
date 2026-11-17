@@ -378,6 +378,13 @@ static bool Playback(AaSession* s, int id, const u8* body, int len)
         for (int i = 0; i < 3; i++)
             PbText(body, len, 1 + i, in.text[i], sizeof(in.text[i]));
         in.a = (int)PbGet(body, len, 6, 0);
+        int at = 0;
+        PbField f;
+        while (PbNext(body, len, &at, &f))
+            if (f.field == 4 && f.wire == 2) {   // the cover
+                in.blob = f.data;
+                in.blobLen = f.len;
+            }
     } else {
         return false;
     }

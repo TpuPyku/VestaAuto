@@ -526,10 +526,17 @@ static void TestSensors()
 // Bluetooth, the navigation, what plays, the calls, the assistant (2026-11-17)
 static AaInfo s_info[16];
 static int    s_infoN;
+static u8  s_art[16];
+static int s_artLen = -1;
 static void OnInfo(void*, const AaInfo& in)
 {
     if (s_infoN < 16)
         s_info[s_infoN++] = in;
+    if (in.kind == AA_INFO_PLAY_META) {   // (the cover: valid only during the call)
+        s_artLen = in.blobLen;
+        if (in.blob && in.blobLen <= (int)sizeof(s_art))
+            memcpy(s_art, in.blob, in.blobLen);
+    }
 }
 
 static const AaInfo* InfoOf(int kind)
@@ -554,7 +561,7 @@ static void TestServices()
     Send(AA_CH_NAV, AA_NAV_TURN, (const u8*)"\x0a\x05Lenin\x10\x02\x18\x04", 11);
     Send(AA_CH_NAV, AA_NAV_DISTANCE, (const u8*)"\x08\xde\x02\x10\x1e\x18\xb0\xae\x15\x20\x01", 11);
     Send(AA_CH_PLAYBACK, AA_PLAYBACK_STATUS, (const u8*)"\x08\x02\x12\x05Music\x18\x2a", 11);
-    Send(AA_CH_PLAYBACK, AA_PLAYBACK_META, (const u8*)"\x0a\x04Song\x12\x06" "Artist\x30\xb4\x01", 17);
+    Send(AA_CH_PLAYBACK, AA_PLAYBACK_META, (const u8*)"\x0a\x04Song\x12\x06" "Artist\x22\x04\xff\xd8\xff\xe0\x30\xb4\x01", 23);
     Send(AA_CH_PHONE, AA_PHONE_STATUS, (const u8*)"\x0a\x0b\x08\x04\x1a\x03" "123" "\x22\x02Me", 13);
     Send(AA_CH_CONTROL, AA_VOICE_SESSION, (const u8*)"\x08\x01", 2);
     s_endWhenEmpty = true;
@@ -576,6 +583,7 @@ static void TestServices()
     in = InfoOf(AA_INFO_PLAY_META);
     Check(in && !strcmp(in->text[0], "Song") && !strcmp(in->text[1], "Artist") && in->a == 180,
           "playback: the song, the artist, 3 minutes");
+    Check(s_artLen == 4 && s_art[0] == 0xFF && s_art[3] == 0xE0, "playback: its cover's bytes given");
     in = InfoOf(AA_INFO_PHONE);
     Check(in && in->a == 4 && in->b == 1 && !strcmp(in->text[0], "123") && !strcmp(in->text[1], "Me"),
           "phone: one call coming, its number and name");

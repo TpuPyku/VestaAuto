@@ -205,6 +205,8 @@ static void Receive(const wchar_t* cmd)
         WideCharToMultiByte(CP_ACP, 0, w, -1, s_btPhone, sizeof(s_btPhone), NULL, NULL);
         if (s_session)
             strcpy(s_aa->btPhone, s_btPhone);
+    } else if (!wcsncmp(cmd, L"media.key", 9) && s_session && VhapField(cmd, L"key", v, 8)) {   // VestaHome's widget
+        AaSendKey(s_aa, !wcscmp(v, L"prev") ? AA_KEY_PREV : !wcscmp(v, L"next") ? AA_KEY_NEXT : AA_KEY_PLAY_PAUSE);
     } else if (!wcsncmp(cmd, L"nav.tap", 7)) {   // the top bar's turn touched: Android Auto's screen
         VhapSend(s_addon.vh, s_addon.self, L"open\tscreen=auto");
     } else if (!wcsncmp(cmd, L"night", 5) && VhapField(cmd, L"value", v, 4)) {
@@ -349,10 +351,15 @@ static void AaToCar()
 enum { WM_AAINFO = WM_APP + 3 };
 static void OnInfo(void*, const AaInfo& in)
 {
-    AaInfo* c = (AaInfo*)malloc(sizeof(AaInfo));
+    int art = in.blob && in.blobLen > 0 && in.blobLen <= 262144 ? in.blobLen : 0;   // (its cover with it)
+    AaInfo* c = (AaInfo*)malloc(sizeof(AaInfo) + art);
     if (!c)
         return;
     *c = in;
+    c->blob = art ? (const u8*)(c + 1) : NULL;
+    c->blobLen = art;
+    if (art)
+        memcpy(c + 1, in.blob, art);
     if (!PostMessage(s_addon.self, WM_AAINFO, 0, (LPARAM)c))
         free(c);
 }
@@ -392,6 +399,53 @@ static void NavOff()
     VhapSend(s_addon.vh, s_addon.self, L"nav\ton=0");
 }
 
+// What plays (2026-11-17, the user: "доделывай музыку"): to VestaHome's "now playing" ("playing", plugin-api.md 7.3);
+// the cover a file in \Temp (RAM, not the flash), named by its CRC - a new cover, a new name.
+static wchar_t s_plTitle[96], s_plArtist[96], s_plAlbum[96], s_plApp[32], s_plArt[MAX_PATH];
+static int     s_plState = 1, s_plPos, s_plLen;
+
+static unsigned long ArtCrc(const u8* d, int n)
+{
+    unsigned long c = 0xFFFFFFFFUL;
+    for (int i = 0; i < n; i++) {
+        c ^= d[i];
+        for (int k = 0; k < 8; k++)
+            c = c & 1 ? (c >> 1) ^ 0xEDB88320UL : c >> 1;
+    }
+    return ~c;
+}
+
+static void ArtSave(const u8* d, int n)
+{
+    if (!d || n < 4) {
+        if (s_plArt[0])
+            DeleteFile(s_plArt);
+        s_plArt[0] = 0;
+        return;
+    }
+    wchar_t path[MAX_PATH];
+    _snwprintf(path, MAX_PATH, L"\\Temp\\VestaAuto_art_%08lX.%s", ArtCrc(d, n), d[0] == 0x89 ? L"png" : L"jpg");
+    path[MAX_PATH - 1] = 0;
+    if (!wcscmp(path, s_plArt))
+        return;
+    CreateDirectory(L"\\Temp", NULL);
+    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD put = 0;
+    bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, d, n, &put, NULL) && (int)put == n;
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+    if (s_plArt[0])
+        DeleteFile(s_plArt);
+    wcscpy(s_plArt, ok ? path : L"");
+}
+
+static void PlayingTell()
+{
+    VhapSend(s_addon.vh, s_addon.self, L"playing\tstate=%s\ttitle=%s\tartist=%s\talbum=%s\tapp=%s\tpos=%d\tlen=%d\tart=%s",
+             s_plState == 2 ? L"play" : s_plState == 3 ? L"pause" : L"stop", s_plTitle, s_plArtist, s_plAlbum, s_plApp,
+             s_plPos, s_plLen, s_plArt);
+}
+
 static void TakeInfo(const AaInfo& in)
 {
     wchar_t a[128], b[128], c[128];
@@ -415,10 +469,24 @@ static void TakeInfo(const AaInfo& in)
         NavTell();
         break;
     case AA_INFO_PLAY_STATE:
-        Log(L"AA: играет: %s, %s, %d с", a, in.a == 2 ? L"идёт" : in.a == 3 ? L"пауза" : L"стоп", in.b);
+        if (in.a != s_plState || wcscmp(a, s_plApp))
+            Log(L"AA: играет: %s, %s, %d с", a, in.a == 2 ? L"идёт" : in.a == 3 ? L"пауза" : L"стоп", in.b);
+        s_plState = in.a;
+        s_plPos = in.b;
+        wcsncpy(s_plApp, a, 31);
+        s_plApp[31] = 0;
+        PlayingTell();
         break;
     case AA_INFO_PLAY_META:
-        Log(L"AA: трек: %s - %s (%s), %d с", b, a, c, in.a);
+        Log(L"AA: трек: %s - %s (%s), %d с, обложка %d Б", b, a, c, in.a, in.blobLen);
+        wcsncpy(s_plTitle, a, 95);
+        wcsncpy(s_plArtist, b, 95);
+        wcsncpy(s_plAlbum, c, 95);
+        s_plTitle[95] = s_plArtist[95] = s_plAlbum[95] = 0;
+        s_plLen = in.a;
+        s_plPos = 0;
+        ArtSave(in.blob, in.blobLen);
+        PlayingTell();
         break;
     case AA_INFO_PHONE:
         Log(L"AA: звонки телефона: %d, первый - состояние %d, %s %s", in.b, in.a, a, b);
