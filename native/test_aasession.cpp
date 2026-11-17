@@ -64,6 +64,7 @@ static int s_tlsWrong;              // TLS: 1 - a message of another id instead,
 static int s_drivingKind = -1;      // the driving event's sensor field
 static bool s_tlsUp, s_gone;
 static int s_versionAsks, s_ackSession, s_acks, s_touches, s_touchX, s_touchY, s_pings, s_sensorEvents;
+static int s_keyCode, s_keyDowns, s_keyUps;   // the wheel's keys the phone got
 static bool s_discovered, s_opened, s_openControl, s_setUp, s_focused, s_sensorOk;
 static u8  s_pingBack[16];
 static int s_pingBackLen;
@@ -242,7 +243,14 @@ static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted mess
         int at = 0;
         PbField f;
         while (PbNext(body, bl, &at, &f))
-            if (f.field == 3 && f.wire == 2) {
+            if (f.field == 4 && f.wire == 2) {   // a key: ButtonEvents { ButtonEvent { code, pressed } }
+                int a2 = 0;
+                PbField g;
+                if (PbNext(f.data, f.len, &a2, &g) && g.field == 1 && g.wire == 2) {
+                    s_keyCode = (int)PbGet(g.data, g.len, 1, 0);
+                    PbGet(g.data, g.len, 2, 0) ? s_keyDowns++ : s_keyUps++;
+                }
+            } else if (f.field == 3 && f.wire == 2) {
                 int a2 = 0;
                 PbField g;
                 if (PbNext(f.data, f.len, &a2, &g) && g.field == 1 && g.wire == 2) {
@@ -402,6 +410,10 @@ static void TestWhole()
     s_gone = false;   // (the cable back for the touch)
     AaSendTouch(&s_s, 400, 240, AA_PRESS);
     Check(s_touches == 1 && s_touchX == 400 && s_touchY == 240, "a touch reaches the phone where it was");
+    s_keyDowns = s_keyUps = 0;
+    AaSendKey(&s_s, AA_KEY_PREV);
+    Check(s_keyCode == AA_KEY_PREV && s_keyDowns == 1 && s_keyUps == 1 && s_touches == 3,
+          "a wheel key reaches the phone: pressed and released (two input events)");
     s_logN = 0;
     AaSendFocus(&s_s, false);
     AaSendFocus(&s_s, true);

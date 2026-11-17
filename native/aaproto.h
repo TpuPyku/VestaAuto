@@ -91,4 +91,11 @@ void AaMicResponse(AaBuf* b);
 void AaBindingResponse(AaBuf* b);
 void AaTouch(AaBuf* b, int x, int y, int action, unsigned __int64 us);
 
+// The wheel's buttons (the user 2026-11-17): Android keycodes the unit declares (discovery's input) and sends.
+enum { AA_KEY_PLAY_PAUSE = 85, AA_KEY_NEXT = 87, AA_KEY_PREV = 88 };
+void AaKey(AaBuf* b, int keycode, bool pressed, unsigned __int64 us);
+// VestaHome's "key" (the MCU's button code, st 1 released, kind 1 short) -> the keycode for the phone; 0 - not ours.
+// Short releases of up (9) / down (8) only: a hold is the MCU's, the phone buttons answer calls in VestaHome.
+int AaWheelKey(int code, int st, int kind);
+
 #endif

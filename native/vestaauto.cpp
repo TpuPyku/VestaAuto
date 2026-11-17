@@ -14,11 +14,12 @@
 #include "aaqr.h"
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.3";
+static const wchar_t* kVer = L"1.4";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
+static LRESULT s_reply;   // what VestaHome gets back for its message: 2 - a key taken (Receive)
 static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.3", Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
@@ -71,7 +72,7 @@ static void Declare()
 {
     VhapSend(s_addon.vh, s_addon.self, L"screen\tid=auto\ttitle=Android Auto\ticon=androidauto\tnav=1\town=1");
     VhapSend(s_addon.vh, s_addon.self, L"window\tscreen=auto\thwnd=%08X", (unsigned)(UINT_PTR)s_own);
-    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car");
+    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car,keys");   // (keys: the wheel's, while our screen is in front)
 }
 
 // ---- Android Auto by cable (step 3, 2026-11-15; the user: the cable gives Android Auto while this screen is open,
@@ -195,6 +196,16 @@ static void Receive(const wchar_t* cmd)
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
         HideVideo();
         HoldCable(false);
+    } else if (!wcsncmp(cmd, L"key\t", 4)) {   // a wheel key while Android Auto is in front (the user 2026-11-17)
+        int code = VhapField(cmd, L"code", v, 8) ? _wtoi(v) : -1;
+        int st = VhapField(cmd, L"st", v, 8) ? _wtoi(v) : -1;
+        int kind = VhapField(cmd, L"kind", v, 8) ? _wtoi(v) : -1;
+        int key = AaWheelKey(code, st, kind);
+        if (key && s_session) {
+            Log(L"AA: кнопка руля 0x%02X -> телефону %d", code, key);
+            AaSendKey(s_aa, key);
+            s_reply = 2;
+        }
     } else if (!wcsncmp(cmd, L"sound.lost", 10)) {   // MODE to another source: the phone pauses its music
         VhapField(cmd, L"src", v, 8);
         Log(L"AA: звук ушёл на источник MCU %s - телефону «фокус потерян»", v);
@@ -559,8 +570,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_DESTROY)
         HideVideo();   // (before the goodbye)
+    s_reply = 1;
     if (VhapAddonMsg(&s_addon, msg, wp, lp))
-        return msg == WM_COPYDATA;
+        return msg == WM_COPYDATA ? s_reply : 0;
     return msg == WM_TIMER ? 0 : DefWindowProc(hwnd, msg, wp, lp);
 }
 

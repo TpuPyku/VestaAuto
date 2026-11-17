@@ -163,6 +163,16 @@ static void TestMessages()
     Check(Is(s_b, "8003 0800"), "key binding: OK");
     AaTouch(Fresh(), 420, 200, AA_RELEASE, 5);
     Check(Is(s_b, "8001 0805 1a0e 0a08 08a403 10c801 1800 1000 1801"), "touch: release at 420, 200");
+    // the wheel's buttons (the user 2026-11-17): a key pressed / released, its Android keycode
+    AaKey(Fresh(), AA_KEY_NEXT, true, 5);
+    Check(Is(s_b, "8001 0805 220a 0a08 0857 1001 1800 2000"), "key: next track pressed");
+    AaKey(Fresh(), AA_KEY_PREV, false, 5);
+    Check(Is(s_b, "8001 0805 220a 0a08 0858 1000 1800 2000"), "key: previous track released");
+    Check(AaWheelKey(9, 1, 1) == AA_KEY_NEXT && AaWheelKey(8, 1, 1) == AA_KEY_PREV, "wheel: up next, down previous");
+    Check(!AaWheelKey(9, 0, 1) && !AaWheelKey(8, 0, 1), "wheel: on the release only");
+    Check(!AaWheelKey(9, 1, 2) && !AaWheelKey(9, 1, 3), "wheel: short only (a hold is the MCU's)");
+    Check(!AaWheelKey(0x12, 1, 1) && !AaWheelKey(0x14, 1, 1) && !AaWheelKey(7, 1, 1),
+          "wheel: the phone's and the screen's buttons left to VestaHome");
 }
 
 static void TestDiscovery()
@@ -180,14 +190,15 @@ static void TestDiscovery()
     Check(Has(s_b, mic, sizeof(mic)), "discovery: the microphone 16 kHz mono");
     static const u8 sensor[] = { 0x08, 0x02, 0x12, 0x08, 0x0a, 0x02, 0x08, 0x0d, 0x0a, 0x02, 0x08, 0x0a };
     Check(Has(s_b, sensor, sizeof(sensor)), "discovery: sensors driving status, night");
-    static const u8 touch[] = { 0x08, 0x01, 0x22, 0x08, 0x12, 0x06, 0x08, 0xa0, 0x06, 0x10, 0xe0, 0x03 };
-    Check(Has(s_b, touch, sizeof(touch)), "discovery: the touch screen 800 x 480");
+    static const u8 touch[] = { 0x08, 0x01, 0x22, 0x0e, 0x08, 0x55, 0x08, 0x57, 0x08, 0x58, 0x12, 0x06, 0x08, 0xa0, 0x06,
+                                0x10, 0xe0, 0x03 };
+    Check(Has(s_b, touch, sizeof(touch)), "discovery: the keys play / next / previous, the touch screen 800 x 480");
     static const u8 name[] = { 0x12, 0x09, 'V', 'e', 's', 't', 'a', 'H', 'o', 'm', 'e' };
     static const u8 lhd[] = { 0x30, 0x01 };
     Check(Has(s_b, name, sizeof(name)) && Has(s_b, lhd, 2), "discovery: the unit's name, left-hand drive");
     Check(Is(s_b, "00060a1408041a10080110031a080880f7021010180228010a1308051a0f080110011a0708807d1010180128010a1308061a"
                   "0f080110021a0708807d1010180128010a0f08072a0b0801120708807d101018010a0c080212080a02080d0a02080a0a15"
-                  "08031a110803220b0801100218002000288c0128010a0c08012208120608a00610e00312095665737461486f6d651a0556"
+                  "08031a110803220b0801100218002000288c0128010a120801220e085508570858120608a00610e00312095665737461486f6d651a0556"
                   "657374612204323032302a013030013a095665737461486f6d65420956657374614175746f4a01315203302e3158006000"),
           "discovery: byte for byte what the bench sent (the phone answered it with its video), but 30 fps");
     u8 small[20];

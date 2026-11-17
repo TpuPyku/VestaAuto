@@ -260,11 +260,14 @@ static void Video(AaBuf* b)   // H.264 480p (800 x 480, the unit's screen), 30 a
     PbEnd(b, d);
 }
 
-static void Touch(AaBuf* b)   // the touch screen 800 x 480
+static void Touch(AaBuf* b)   // the input: the wheel's keys (play / next / previous), the touch screen 800 x 480
 {
     int d = PbBegin(b, 1);
     PbUint(b, 1, AA_CH_INPUT);
     int in = PbBegin(b, 4);
+    PbUint(b, 1, AA_KEY_PLAY_PAUSE);
+    PbUint(b, 1, AA_KEY_NEXT);
+    PbUint(b, 1, AA_KEY_PREV);
     int t = PbBegin(b, 2);
     PbUint(b, 1, 800);
     PbUint(b, 2, 480);
@@ -380,6 +383,27 @@ void AaBindingResponse(AaBuf* b)
 {
     AaMessage(b, AA_BINDING_RESPONSE);
     PbUint(b, 1, 0);
+}
+
+void AaKey(AaBuf* b, int keycode, bool pressed, unsigned __int64 us)   // InputEvent { time, ButtonEvents { ButtonEvent } }
+{
+    AaMessage(b, AA_INPUT_EVENT);
+    PbUint(b, 1, us);
+    int evs = PbBegin(b, 4);
+    int ev = PbBegin(b, 1);
+    PbUint(b, 1, keycode);
+    PbBool(b, 2, pressed);
+    PbUint(b, 3, 0);       // meta
+    PbBool(b, 4, false);   // not a long press
+    PbEnd(b, ev);
+    PbEnd(b, evs);
+}
+
+int AaWheelKey(int code, int st, int kind)
+{
+    if (st != 1 || kind != 1)
+        return 0;
+    return code == 9 ? AA_KEY_NEXT : code == 8 ? AA_KEY_PREV : 0;
 }
 
 void AaTouch(AaBuf* b, int x, int y, int action, unsigned __int64 us)

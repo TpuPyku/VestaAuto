@@ -399,6 +399,15 @@ void AaSendAudioLoss(AaSession* s)
     Send(s, AA_CH_CONTROL, r.b);
 }
 
+void AaSendKey(AaSession* s, int keycode)
+{
+    for (int i = 0; i < 2; i++) {
+        Reply r;
+        AaKey(&r.b, keycode, i == 0, (unsigned __int64)GetTickCount() * 1000);
+        Send(s, AA_CH_INPUT, r.b);
+    }
+}
+
 void AaSendTouch(AaSession* s, int x, int y, int action)
 {
     Reply r;
