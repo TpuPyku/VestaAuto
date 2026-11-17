@@ -17,7 +17,7 @@
 #include "vlicense.h"
 
 static const wchar_t* kVer = L"1.4";
-enum { TIMER_STATS = 2, TIMER_SPLASH = 3, kFindMs = 3000, kStatsMs = 2000 };
+enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, kFindMs = 3000, kStatsMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
@@ -676,6 +676,7 @@ static void AaScreen(bool on)
     if (on) {
         s_session = true;
         s_refocus = false;
+        VhapSend(s_addon.vh, s_addon.self, L"navi\ton=1");   // (OSMapsCE's starts open us meanwhile, the user 17.11)
         s_splashShown = false;
         if (IsWindowVisible(s_own))
             ShowVideo();
@@ -686,6 +687,7 @@ static void AaScreen(bool on)
     SplashStop();
     SoundOff();
     s_session = false;
+    VhapSend(s_addon.vh, s_addon.self, L"navi\ton=0");
     wcscpy(s_line, L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
     InvalidateRect(s_own, NULL, FALSE);
     if (front) {
@@ -876,10 +878,44 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProc(hwnd, msg, wp, lp);
 }
 
+// Android Auto in front keeps the front (the user 2026-11-17: OSMapsCE came up over it): every 0.5 s while its
+// screen shows, a window of another program in front - ours back over it. Let through: VestaHome's own windows (a
+// call, the rear camera, the volume, its return by MUTE) and the stock shell's (its camera, its system windows).
+static DWORD WindowPid(HWND h)
+{
+    DWORD pid = 0;
+    if (h)
+        GetWindowThreadProcessId(h, &pid);
+    return pid;
+}
+
+static void KeepFront()
+{
+    if (!s_aaLive || !IsWindowVisible(s_own))
+        return;
+    HWND fg = GetForegroundWindow();
+    if (fg == s_own || fg == s_video || !fg)
+        return;
+    DWORD pid = WindowPid(fg);
+    if (pid == GetCurrentProcessId() || pid == WindowPid(s_addon.vh) || pid == WindowPid(FindWindow(L"RadioCommWindow", NULL)))
+        return;
+    static HWND s_told;
+    if (fg != s_told) {
+        wchar_t t[64] = L"";
+        GetWindowText(fg, t, 64);
+        Log(L"AA: поверх вылезло окно «%s» (процесс %08X) - Android Auto снова впереди", t, (unsigned)pid);
+        s_told = fg;
+    }
+    SetWindowPos(s_own, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetForegroundWindow(s_own);
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_TIMER && wp == TIMER_STATS)
         Stats();
+    if (msg == WM_TIMER && wp == TIMER_FRONT)
+        KeepFront();
     if (msg == WM_AAMIC) {
         if (wp)
             MicStart();
@@ -986,6 +1022,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     VhapHello(&s_addon);
     SetTimer(s_addon.self, VHAP_TIMER_FIND, kFindMs, NULL);
     SetTimer(s_addon.self, TIMER_STATS, kStatsMs, NULL);
+    SetTimer(s_addon.self, TIMER_FRONT, 500, NULL);
     MSG m;
     while (GetMessage(&m, NULL, 0, 0)) {
         TranslateMessage(&m);
