@@ -61,6 +61,7 @@ static void Log(const wchar_t* fmt, ...)
 static bool       s_support;
 static wchar_t    s_unit[24] = L"—";
 static int        s_speed = -1;      // km/h, -1 not known
+static bool       s_night;           // VestaHome's night ("night" subscribed): the phone's night sensor
 static SplashKind s_splash;          // shown now (SPLASH_NONE: not)
 static bool       s_splashShown;     // in this session already
 static DWORD      s_splashAt;
@@ -72,7 +73,7 @@ static void Declare()
 {
     VhapSend(s_addon.vh, s_addon.self, L"screen\tid=auto\ttitle=Android Auto\ticon=androidauto\tnav=1\town=1");
     VhapSend(s_addon.vh, s_addon.self, L"window\tscreen=auto\thwnd=%08X", (unsigned)(UINT_PTR)s_own);
-    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car,keys");   // (keys: the wheel's, while our screen is in front)
+    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car,night,keys");   // (keys: the wheel's, while our screen is in front)
 }
 
 // ---- Android Auto by cable (step 3, 2026-11-15; the user: the cable gives Android Auto while this screen is open,
@@ -186,6 +187,17 @@ static void Receive(const wchar_t* cmd)
     wchar_t v[24];
     if (!wcsncmp(cmd, L"welcome", 7)) {
         Declare();
+    } else if (!wcsncmp(cmd, L"gps", 3) && s_session && VhapField(cmd, L"fix", v, 4) && v[0] == L'1') {
+        wchar_t la[24], lo[24], sp[8] = L"0", co[8] = L"0";   // the car's GPS to the phone (its navigation)
+        VhapField(cmd, L"speed", sp, 8);
+        VhapField(cmd, L"course", co, 8);
+        s_speed = _wtoi(sp);
+        if (VhapField(cmd, L"lat", la, 24) && VhapField(cmd, L"lon", lo, 24))
+            AaSendLocation(s_aa, wcstod(la, NULL), wcstod(lo, NULL), s_speed, _wtoi(co));
+    } else if (!wcsncmp(cmd, L"night", 5) && VhapField(cmd, L"value", v, 4)) {
+        s_night = v[0] == L'1';   // (kept for the next session: told when the phone starts the sensor)
+        if (s_session)
+            AaSetNight(s_aa, s_night);
     } else if ((!wcsncmp(cmd, L"gps", 3) || !wcsncmp(cmd, L"car", 3)) && VhapField(cmd, L"speed", v, 8)) {
         s_speed = _wtoi(v);
     } else if (!wcsncmp(cmd, L"quit", 4)) {
@@ -339,6 +351,7 @@ static void Session(HANDLE h)
     } else {
         s_aa->sound = OnSound;
         s_aa->native = OnNative;
+        s_aa->night = s_night;
         DWORD seed[4] = { GetTickCount(), (DWORD)(UINT_PTR)h, GetCurrentThreadId(), (DWORD)(UINT_PTR)&seed };
         if (AaConnect(s_aa, seed, sizeof(seed))) {
             SendMessage(s_addon.self, WM_AA, 1, 0);   // (the UI's thread: GStreamer and the windows)

@@ -25,7 +25,7 @@ enum {   // the media channels' ids (sound, video, microphone), the sensors', th
     AA_SENSOR_START_REQUEST = 0x8001, AA_SENSOR_START_RESPONSE = 0x8002, AA_SENSOR_EVENT = 0x8003,
     AA_INPUT_EVENT = 0x8001, AA_BINDING_REQUEST = 0x8002, AA_BINDING_RESPONSE = 0x8003
 };
-enum { AA_SENSOR_NIGHT = 10, AA_SENSOR_DRIVING = 13 };
+enum { AA_SENSOR_LOCATION = 1, AA_SENSOR_SPEED = 3, AA_SENSOR_NIGHT = 10, AA_SENSOR_DRIVING = 13 };
 enum { AA_PRESS = 0, AA_RELEASE = 1, AA_DRAG = 2 };
 
 // ---- writing: a buffer of fixed room; bad once anything did not fit (then nothing more is written)
@@ -82,6 +82,10 @@ void AaMediaAck(AaBuf* b, int session);
 void AaSensorStartResponse(AaBuf* b);
 void AaDrivingStatus(AaBuf* b);
 void AaNight(AaBuf* b, bool on);
+// The car's location (aasdk / opencardev LocationData): degrees x 1e7, accuracy m x 1e3, speed m/s x 1e3, bearing
+// degrees x 1e6 (2026-11-17: VestaHome's GPS - the phone's navigation needs no phone GPS in the car).
+void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int bearingE6);
+void AaSpeed(AaBuf* b, int speedE3);   // m/s x 1e3
 void AaPingResponse(AaBuf* b, const u8* request, int len);
 void AaAudioFocusResponse(AaBuf* b, int focusType);
 // The unit's audio focus told unasked: 1 gain, 2 transient, 3 loss (another source: the phone pauses its music).

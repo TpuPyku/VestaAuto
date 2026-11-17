@@ -231,8 +231,8 @@ static void Sensors(AaBuf* b)
     int d = PbBegin(b, 1);
     PbUint(b, 1, AA_CH_SENSOR);
     int s = PbBegin(b, 2);
-    static const int kinds[2] = { AA_SENSOR_DRIVING, AA_SENSOR_NIGHT };
-    for (int i = 0; i < 2; i++) {
+    static const int kinds[4] = { AA_SENSOR_DRIVING, AA_SENSOR_NIGHT, AA_SENSOR_LOCATION, AA_SENSOR_SPEED };
+    for (int i = 0; i < 4; i++) {
         int k = PbBegin(b, 1);
         PbUint(b, 1, kinds[i]);
         PbEnd(b, k);
@@ -347,6 +347,28 @@ void AaDrivingStatus(AaBuf* b)
 void AaNight(AaBuf* b, bool on)
 {
     SensorEvent(b, AA_SENSOR_NIGHT, on ? 1 : 0);
+}
+
+static void PbInt(AaBuf* b, int field, int v)   // an int32: negative as ten bytes (two's complement, 64 bits)
+{
+    PbUint(b, field, (unsigned __int64)(__int64)v);
+}
+
+void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int bearingE6)
+{
+    AaMessage(b, AA_SENSOR_EVENT);
+    int m = PbBegin(b, AA_SENSOR_LOCATION);
+    PbInt(b, 2, latE7);
+    PbInt(b, 3, lonE7);
+    PbInt(b, 4, accuracyE3);
+    PbInt(b, 6, speedE3);
+    PbInt(b, 7, bearingE6);
+    PbEnd(b, m);
+}
+
+void AaSpeed(AaBuf* b, int speedE3)
+{
+    SensorEvent(b, AA_SENSOR_SPEED, speedE3);
 }
 
 void AaPingResponse(AaBuf* b, const u8* request, int len)

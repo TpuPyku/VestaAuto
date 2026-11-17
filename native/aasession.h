@@ -55,6 +55,8 @@ struct AaSession {
     int              videoSession, audioSession[AA_CHANNELS], frames;
     int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
+    bool             sensorOn[24];   // the sensors the phone started (by type)
+    volatile bool    night;          // VestaHome's night (AaSetNight), told when the phone starts the sensor
 };
 
 // Set up: the link, where the video goes, the log; the unit's certificate and key (PEM). false: not usable.
@@ -73,6 +75,10 @@ void AaSendFocus(AaSession* s, bool on);
 // The sound gone to another source (MODE to the radio, VestaHome's "sound.lost"): the phone is told it lost the
 // audio focus - it pauses its music; it asks for the focus again when played. From any thread.
 void AaSendAudioLoss(AaSession* s);
+// The car's GPS (VestaHome's "gps"): the location and the speed, each if the phone started it. From any thread.
+void AaSendLocation(AaSession* s, double lat, double lon, int kmh, int course);
+// VestaHome's night: kept, told at once if the phone started the night sensor. From any thread.
+void AaSetNight(AaSession* s, bool on);
 void AaClose(AaSession* s);
 
 #endif

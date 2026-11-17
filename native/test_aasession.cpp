@@ -178,7 +178,7 @@ static void VideoFrame()   // the codec's set, then a frame with its timestamp i
     Raw(AA_CH_VIDEO, AA_LAST | AA_ENCRYPTED, rec, n, 0);
 }
 
-struct Heard_ { int ch, id, bl; u8 b[24]; };
+struct Heard_ { int ch, id, bl; u8 b[64]; };
 static Heard_ s_log[64];
 static int s_logN;
 static int s_emptyFrames;   // frames of the unit's with nothing in them (a message unanswered)
@@ -201,7 +201,7 @@ static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted mess
         Heard_& h = s_log[s_logN++];
         h.ch = ch;
         h.id = id;
-        h.bl = bl < 24 ? bl : 24;
+        h.bl = bl < (int)sizeof(h.b) ? bl : (int)sizeof(h.b);
         memcpy(h.b, body, h.bl);
     }
     if (s_endWhenEmpty)
@@ -476,6 +476,53 @@ static void TestConfigEdge()   // a codec's set of exactly 512 bytes is kept and
     AaClose(&s_s);
 }
 
+// The car's sensors (2026-11-17, the user: "Android Auto по максимуму"): the location and the speed only after the
+// phone started them; the night as VestaHome's, at the start and on each change.
+static int Field(const Heard_* h, int field, int sub, int dflt)   // a sensor event's field's sub-field
+{
+    int at = 0;
+    PbField f;
+    while (h && PbNext(h->b, h->bl, &at, &f))
+        if (f.field == field && f.wire == 2)
+            return (int)PbGet(f.data, f.len, sub, dflt);
+    return dflt;
+}
+
+static void TestSensors()
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_logN = 0;
+    AaSendLocation(&s_s, 53.2001, 50.15, 36, 270);   // not started yet: nothing
+    AaSetNight(&s_s, true);
+    Check(Got(AA_CH_SENSOR, AA_SENSOR_EVENT) == NULL, "sensors not started: nothing sent");
+    Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x08\x0A", 2);
+    Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x08\x03", 2);
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    const Heard_* h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT);
+    Check(Field(h, AA_SENSOR_NIGHT, 1, 9) == 1, "night started: VestaHome's night told (it was set before)");
+    int n = 0;
+    while (Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n))
+        n++;
+    s_gone = false;          // (the made-up phone pulls its cable after each sensor event: put back,
+    s_endWhenEmpty = true;   // and it only listens)
+    AaSendLocation(&s_s, 53.2001, 50.15, 36, 270);
+    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n);
+    Check(Field(h, AA_SENSOR_LOCATION, 2, 0) == 532001000 && Field(h, AA_SENSOR_LOCATION, 7, 0) == 270000000,
+          "location started: the point and the course");
+    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n + 1);
+    Check(Field(h, AA_SENSOR_SPEED, 1, 0) == 10000, "speed started: 36 km/h = 10 m/s");
+    AaSetNight(&s_s, false);
+    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n + 2);
+    Check(h && Field(h, AA_SENSOR_NIGHT, 1, 9) == 0, "the night changed: told at once");
+    s_endWhenEmpty = false;
+    AaClose(&s_s);
+}
+
 static void TestBigFrame()
 {
     s_frameLen = 7000;
@@ -644,6 +691,7 @@ int main()
     TestRest();
     TestTlsRefused();
     TestConfigEdge();
+    TestSensors();
     printf("test_aasession: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

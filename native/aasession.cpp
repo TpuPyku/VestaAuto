@@ -260,10 +260,15 @@ static bool Sensor(AaSession* s, int id, const u8* body, int len)
     Reply r, e;
     AaSensorStartResponse(&r.b);
     Send(s, AA_CH_SENSOR, r.b);
-    if (PbGet(body, len, 1, 0) == AA_SENSOR_DRIVING)
+    int kind = (int)PbGet(body, len, 1, 0);
+    if (kind >= 0 && kind < 24)
+        s->sensorOn[kind] = true;
+    if (kind == AA_SENSOR_DRIVING)
         AaDrivingStatus(&e.b);
+    else if (kind == AA_SENSOR_NIGHT)
+        AaNight(&e.b, s->night);
     else
-        AaNight(&e.b, false);
+        return true;   // (the location, the speed: as VestaHome gives them)
     Send(s, AA_CH_SENSOR, e.b);
     return true;
 }
@@ -396,6 +401,31 @@ void AaSendFocus(AaSession* s, bool on)
     Reply r;
     AaVideoFocus(&r.b, on);
     Send(s, AA_CH_VIDEO, r.b);
+}
+
+void AaSendLocation(AaSession* s, double lat, double lon, int kmh, int course)
+{
+    int speedE3 = kmh * 10000 / 36;   // km/h -> m/s x 1e3
+    if (s->sensorOn[AA_SENSOR_LOCATION]) {
+        Reply r;
+        AaLocation(&r.b, (int)(lat * 1e7), (int)(lon * 1e7), 10000, speedE3, course * 1000000);
+        Send(s, AA_CH_SENSOR, r.b);
+    }
+    if (s->sensorOn[AA_SENSOR_SPEED]) {
+        Reply r;
+        AaSpeed(&r.b, speedE3);
+        Send(s, AA_CH_SENSOR, r.b);
+    }
+}
+
+void AaSetNight(AaSession* s, bool on)
+{
+    s->night = on;
+    if (!s->sensorOn[AA_SENSOR_NIGHT])
+        return;
+    Reply r;
+    AaNight(&r.b, on);
+    Send(s, AA_CH_SENSOR, r.b);
 }
 
 void AaSendAudioLoss(AaSession* s)
