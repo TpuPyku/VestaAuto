@@ -1,4 +1,4 @@
-// The Android Auto protocol's bytes (aaproto.h) on the PC: the same bytes as the bench's Python tests
+﻿// The Android Auto protocol's bytes (aaproto.h) on the PC: the same bytes as the bench's Python tests
 // (tools/test/test_aap.py, test_pb.py), worked out from aasdk's .proto files and proved with a phone.
 #include <stdio.h>
 #include <string.h>
@@ -152,6 +152,30 @@ static void TestMessages()
           "location south and west: negative as int32 (ten bytes)");
     AaSpeed(Fresh(), 10000);
     Check(Is(s_b, "8003 1a0308904e"), "speed: m/s e3");
+    AaBtPairResponse(Fresh(), true);
+    Check(Is(s_b, "8002 0800 1001"), "Bluetooth pairing: success, already paired (the car's HFP used)");
+    AaBtPairResponse(Fresh(), false);
+    Check(Is(s_b, "8002 0800 1000"), "Bluetooth pairing: success, not paired yet (the phone pairs over Bluetooth)");
+    // the manoeuvre as VestaHome's top bar takes it (vnav: degrees, + right; 998 roundabout, 999 finish)
+    Check(AaTurnDegrees(4, 2, 0) == 90 && AaTurnDegrees(4, 1, 0) == -90, "a turn right / left: 90 / -90");
+    Check(AaTurnDegrees(3, 2, 0) == 45 && AaTurnDegrees(5, 1, 0) == -135, "slight right, sharp left");
+    Check(AaTurnDegrees(6, 1, 0) == -180 && AaTurnDegrees(14, 3, 0) == 0, "a U-turn, straight on");
+    Check(AaTurnDegrees(11, 2, 0) == 998 && AaTurnDegrees(13, 2, 0) == 998, "roundabouts");
+    Check(AaTurnDegrees(19, 3, 0) == 999, "the destination");
+    Check(AaTurnDegrees(8, 2, 0) == 45 && AaTurnDegrees(9, 1, 0) == -30 && AaTurnDegrees(10, 2, 0) == 30,
+          "an exit ramp right, a fork left, a merge right");
+    Check(AaTurnDegrees(4, 2, 120) == 120 && AaTurnDegrees(4, 1, 120) == -120, "the phone's own angle when it gives one");
+    wchar_t d[24];
+    AaDistText(350, 350000, 1, d, 24);
+    Check(!wcscmp(d, L"350 м"), "metres");
+    AaDistText(1200, 1200, 2, d, 24);
+    Check(!wcscmp(d, L"1,2 км"), "kilometres: one decimal, a comma");
+    AaDistText(15300, 15300, 2, d, 24);
+    Check(!wcscmp(d, L"15 км"), "15 km and more: whole");
+    AaDistText(820, 0, 0, d, 24);
+    Check(!wcscmp(d, L"820 м"), "no display unit: from the metres");
+    AaDistText(2500, 0, 0, d, 24);
+    Check(!wcscmp(d, L"2,5 км"), "no display unit, 2.5 km: from the metres");
     static const u8 ping[] = { 0x08, 0x05 };
     AaPingResponse(Fresh(), ping, 2);
     Check(Is(s_b, "000c 0805"), "ping: the timestamp back");
@@ -185,7 +209,7 @@ static void TestMessages()
 
 static void TestDiscovery()
 {
-    AaDiscoveryResponse(Fresh(), "VestaHome");
+    AaDiscoveryResponse(Fresh(), "VestaHome", "");
     // (the channels' bytes as the bench's aamsg.py makes them - proved with the phone)
     static const u8 media[] = { 0x0a, 0x14, 0x08, 0x04, 0x1a, 0x10, 0x08, 0x01, 0x10, 0x03, 0x1a, 0x08,
                                 0x08, 0x80, 0xf7, 0x02, 0x10, 0x10, 0x18, 0x02, 0x28, 0x01 };
@@ -207,13 +231,18 @@ static void TestDiscovery()
     Check(Has(s_b, name, sizeof(name)) && Has(s_b, lhd, 2), "discovery: the unit's name, left-hand drive");
     Check(Is(s_b, "00060a1408041a10080110031a080880f7021010180228010a1308051a0f080110011a0708807d1010180128010a1308061a"
                   "0f080110021a0708807d1010180128010a0f08072a0b0801120708807d101018010a14080212100a02080d0a02080a0a0208010a0208030a15"
-                  "08031a110803220b0801100218002000288c0128010a120801220e085508570858120608a00610e00312095665737461486f6d651a0556"
+                  "08031a110803220b0801100218002000288c0128010a120801220e085508570858120608a00610e003" "0a090809420508e8071002" "0a04080a4a00" "0a04080b5200" "12095665737461486f6d651a0556"
                   "657374612204323032302a013030013a095665737461486f6d65420956657374614175746f4a01315203302e3158006000"),
           "discovery: byte for byte what the bench sent (the phone answered it with its video), but 30 fps");
+    AaDiscoveryResponse(Fresh(), "VestaHome", "AA:BB:CC:DD:EE:01");
+    static const u8 bt[] = { 0x0a, 0x1b, 0x08, 0x08, 0x32, 0x17, 0x0a, 0x11, 'A', 'A', ':', 'B', 'B', ':', 'C', 'C', ':',
+                             'D', 'D', ':', 'E', 'E', ':', '0', '1', 0x12, 0x02, 0x04, 0x02 };
+    Check(Has(s_b, bt, sizeof(bt)), "discovery: Bluetooth on its channel, the unit's address, PIN and numeric "
+                                    "comparison (the phone takes the car's HFP for calls)");
     u8 small[20];
     AaBuf b;
     AaInit(&b, small, sizeof(small));
-    AaDiscoveryResponse(&b, "VestaHome");
+    AaDiscoveryResponse(&b, "VestaHome", "");
     Check(b.bad && b.n <= (int)sizeof(small), "discovery: no room - bad, nothing past the room");
 }
 

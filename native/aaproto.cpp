@@ -1,6 +1,8 @@
-// aaproto.cpp - see aaproto.h.
+﻿// aaproto.cpp - see aaproto.h.
 #include <string.h>
 #include "aaproto.h"
+#include <stdio.h>
+#include <stdio.h>
 
 // ---- writing
 
@@ -276,7 +278,41 @@ static void Touch(AaBuf* b)   // the input: the wheel's keys (play / next / prev
     PbEnd(b, d);
 }
 
-void AaDiscoveryResponse(AaBuf* b, const char* name)
+static void Bluetooth(AaBuf* b, const char* addr)   // the unit's address; pairing: PIN, numeric comparison
+{
+    int d = PbBegin(b, 1);
+    PbUint(b, 1, AA_CH_BT);
+    int bt = PbBegin(b, 6);
+    PbString(b, 1, addr);
+    int m = PbBegin(b, 2);   // (packed)
+    PbVarint(b, 4);
+    PbVarint(b, 2);
+    PbEnd(b, m);
+    PbEnd(b, bt);
+    PbEnd(b, d);
+}
+
+static void Navigation(AaBuf* b)   // the next turn at most once a second, as enums (no pictures)
+{
+    int d = PbBegin(b, 1);
+    PbUint(b, 1, AA_CH_NAV);
+    int n = PbBegin(b, 8);
+    PbUint(b, 1, 1000);
+    PbUint(b, 2, 2);
+    PbEnd(b, n);
+    PbEnd(b, d);
+}
+
+static void Plain(AaBuf* b, int ch, int field)   // a service declared by its presence alone
+{
+    int d = PbBegin(b, 1);
+    PbUint(b, 1, ch);
+    int e = PbBegin(b, field);
+    PbEnd(b, e);
+    PbEnd(b, d);
+}
+
+void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr)
 {
     AaMessage(b, AA_DISCOVERY_RESPONSE);
     Sound(b, AA_CH_MEDIA, 3, 48000, 2);   // (without the sound channels and the microphone the phone went silent)
@@ -286,6 +322,11 @@ void AaDiscoveryResponse(AaBuf* b, const char* name)
     Sensors(b);
     Video(b);
     Touch(b);
+    if (btAddr && btAddr[0])
+        Bluetooth(b, btAddr);
+    Navigation(b);
+    Plain(b, AA_CH_PLAYBACK, 9);
+    Plain(b, AA_CH_PHONE, 10);
     static const char* const kText[8] = { "Vesta", "2020", "0", NULL, "VestaHome", "VestaAuto", "1", "0.1" };
     PbString(b, 2, name);
     for (int i = 0; i < 8; i++)
@@ -369,6 +410,51 @@ void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int
 void AaSpeed(AaBuf* b, int speedE3)
 {
     SensorEvent(b, AA_SENSOR_SPEED, speedE3);
+}
+
+void AaBtPairResponse(AaBuf* b, bool alreadyPaired)
+{
+    AaMessage(b, AA_BT_PAIR_RESPONSE);
+    PbUint(b, 1, 0);   // success
+    PbBool(b, 2, alreadyPaired);
+}
+
+bool PbText(const u8* d, int n, int field, char* out, int cap)
+{
+    int at = 0;
+    PbField f;
+    out[0] = 0;
+    while (PbNext(d, n, &at, &f))
+        if (f.field == field && f.wire == 2) {
+            int k = f.len < cap - 1 ? f.len : cap - 1;
+            memcpy(out, f.data, k);
+            out[k] = 0;
+            return true;
+        }
+    return false;
+}
+
+int AaTurnDegrees(int event, int side, int angle)
+{
+    if (event >= 11 && event <= 13)
+        return 998;
+    if (event == 19)
+        return 999;
+    static const int kBase[15] = { 0, 0, 0, 45, 90, 135, 180, 45, 45, 30, 30, 0, 0, 0, 0 };   // by event
+    int deg = angle > 0 && angle <= 180 ? angle : event >= 0 && event < 15 ? kBase[event] : 0;
+    return side == 1 ? -deg : deg;
+}
+
+void AaDistText(int meters, int displayE3, int unit, wchar_t* out, int cap)
+{
+    int m = unit == 1 && displayE3 > 0 ? displayE3 / 1000 : (unit == 2 || unit == 3) && displayE3 > 0 ? displayE3 : meters;
+    if (m < 1000)
+        _snwprintf(out, cap, L"%d м", m);
+    else if (m < 15000)
+        _snwprintf(out, cap, L"%d,%d км", m / 1000, m / 100 % 10);
+    else
+        _snwprintf(out, cap, L"%d км", (m + 500) / 1000);
+    out[cap - 1] = 0;
 }
 
 void AaPingResponse(AaBuf* b, const u8* request, int len)

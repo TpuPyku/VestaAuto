@@ -523,6 +523,67 @@ static void TestSensors()
     AaClose(&s_s);
 }
 
+// Bluetooth, the navigation, what plays, the calls, the assistant (2026-11-17)
+static AaInfo s_info[16];
+static int    s_infoN;
+static void OnInfo(void*, const AaInfo& in)
+{
+    if (s_infoN < 16)
+        s_info[s_infoN++] = in;
+}
+
+static const AaInfo* InfoOf(int kind)
+{
+    for (int i = 0; i < s_infoN; i++)
+        if (s_info[i].kind == kind)
+            return &s_info[i];
+    return NULL;
+}
+
+static void TestServices()
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_s.info = OnInfo;
+    strcpy(s_s.btPhone, "A4:E2:87:98:D6:9F");
+    s_logN = s_infoN = 0;
+    Send(AA_CH_BT, AA_BT_PAIR_REQUEST, (const u8*)"\x0a\x11" "a4:e2:87:98:d6:9f" "\x10\x04", 21);
+    Send(AA_CH_BT, AA_BT_PAIR_REQUEST, (const u8*)"\x0a\x11" "11:22:33:44:55:66" "\x10\x02", 21);
+    Send(AA_CH_NAV, AA_NAV_STATUS, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_NAV, AA_NAV_TURN, (const u8*)"\x0a\x05Lenin\x10\x02\x18\x04", 11);
+    Send(AA_CH_NAV, AA_NAV_DISTANCE, (const u8*)"\x08\xde\x02\x10\x1e\x18\xb0\xae\x15\x20\x01", 11);
+    Send(AA_CH_PLAYBACK, AA_PLAYBACK_STATUS, (const u8*)"\x08\x02\x12\x05Music\x18\x2a", 11);
+    Send(AA_CH_PLAYBACK, AA_PLAYBACK_META, (const u8*)"\x0a\x04Song\x12\x06" "Artist\x30\xb4\x01", 17);
+    Send(AA_CH_PHONE, AA_PHONE_STATUS, (const u8*)"\x0a\x0b\x08\x04\x1a\x03" "123" "\x22\x02Me", 13);
+    Send(AA_CH_CONTROL, AA_VOICE_SESSION, (const u8*)"\x08\x01", 2);
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    const Heard_* h = Got(AA_CH_BT, AA_BT_PAIR_RESPONSE), *h2 = Got(AA_CH_BT, AA_BT_PAIR_RESPONSE, 1);
+    Check(h && PbGet(h->b, h->bl, 1, 9) == 0 && PbGet(h->b, h->bl, 2, 9) == 1,
+          "Bluetooth: the phone the unit has (any letter case) - success, already paired");
+    Check(h2 && PbGet(h2->b, h2->bl, 1, 9) == 0 && PbGet(h2->b, h2->bl, 2, 9) == 0,
+          "Bluetooth: another phone - success, not paired (it pairs over Bluetooth)");
+    const AaInfo* in = InfoOf(AA_INFO_NAV_STATUS);
+    Check(in && in->a == 1, "navigation: active");
+    in = InfoOf(AA_INFO_NAV_TURN);
+    Check(in && in->a == 4 && in->b == 2 && !strcmp(in->text[0], "Lenin"), "navigation: turn right onto Lenin");
+    in = InfoOf(AA_INFO_NAV_DIST);
+    Check(in && in->a == 350 && in->b == 30 && in->c == 350000 && in->d == 1, "navigation: 350 m, 30 s");
+    in = InfoOf(AA_INFO_PLAY_STATE);
+    Check(in && in->a == 2 && in->b == 42 && !strcmp(in->text[0], "Music"), "playback: playing in Music, 42 s in");
+    in = InfoOf(AA_INFO_PLAY_META);
+    Check(in && !strcmp(in->text[0], "Song") && !strcmp(in->text[1], "Artist") && in->a == 180,
+          "playback: the song, the artist, 3 minutes");
+    in = InfoOf(AA_INFO_PHONE);
+    Check(in && in->a == 4 && in->b == 1 && !strcmp(in->text[0], "123") && !strcmp(in->text[1], "Me"),
+          "phone: one call coming, its number and name");
+    in = InfoOf(AA_INFO_VOICE);
+    Check(in && in->a == 1, "the assistant: started");
+    AaClose(&s_s);
+}
+
 static void TestBigFrame()
 {
     s_frameLen = 7000;
@@ -692,6 +753,7 @@ int main()
     TestTlsRefused();
     TestConfigEdge();
     TestSensors();
+    TestServices();
     printf("test_aasession: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

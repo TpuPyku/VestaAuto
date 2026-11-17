@@ -23,7 +23,7 @@ typedef void (*AaLogFn)(const wchar_t* fmt, ...);
 enum { AA_SOUND_START, AA_SOUND_DATA, AA_SOUND_STOP };
 typedef void (*AaSoundFn)(void* ctx, int ch, int event, const u8* pcm, int len);
 
-enum { AA_JOIN_SMALL = 16384, AA_JOIN_VIDEO = 262144, AA_CHANNELS = 8, AA_CONFIG_MAX = 512 };
+enum { AA_JOIN_SMALL = 16384, AA_JOIN_VIDEO = 262144, AA_CHANNELS = 12, AA_CONFIG_MAX = 512 };
 
 struct AaJoin {   // a channel's message, its frames' plain bytes put together
     u8*  base;    // the allocation: AA_CONFIG_MAX bytes of room before buf (the video's set goes there)
@@ -31,6 +31,20 @@ struct AaJoin {   // a channel's message, its frames' plain bytes put together
     int  len, cap;
     bool over;    // more than buf holds: the message dropped (a frame still acknowledged)
 };
+
+// What the phone tells besides its screen and sound (2026-11-17): its navigation's next turn, what plays, its calls,
+// the assistant. Called on the session's thread.
+enum { AA_INFO_NAV_STATUS, AA_INFO_NAV_TURN, AA_INFO_NAV_DIST, AA_INFO_PLAY_STATE, AA_INFO_PLAY_META, AA_INFO_PHONE,
+       AA_INFO_VOICE };
+struct AaInfo {
+    int  kind;
+    int  a, b, c, d;   // NAV_STATUS a: 0 none, 1 active, 2 inactive, 3 rerouting; NAV_TURN a event, b side, c angle;
+                       // NAV_DIST a metres, b seconds, c display x 1e3, d its unit; PLAY_STATE a 1 stopped 2 playing
+                       // 3 paused, b seconds in; PLAY_META a duration s; PHONE a the first call's state (4 incoming,
+                       // 1 in a call), b calls; VOICE a 1 start, 2 end
+    char text[3][128]; // NAV_TURN road; PLAY_STATE the app; PLAY_META song, artist, album; PHONE number, name
+};
+typedef void (*AaInfoFn)(void* ctx, const AaInfo& info);
 
 struct AaSession {
     AaLink           link;
@@ -55,6 +69,10 @@ struct AaSession {
     int              videoSession, audioSession[AA_CHANNELS], frames;
     int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
+    AaInfoFn         info;           // set after AaOpen; NULL - only logged
+    void*            infoCtx;
+    char             btAddr[24];     // set after AaOpen: the unit's Bluetooth address ("" - no Bluetooth service)
+    char             btPhone[24];    // the phone connected to the unit over Bluetooth (its pairing: "already paired")
     bool             sensorOn[24];   // the sensors the phone started (by type)
     volatile bool    night;          // VestaHome's night (AaSetNight), told when the phone starts the sensor
 };

@@ -12,6 +12,7 @@
 #include "aasound.h"
 #include "aasplash.h"
 #include "aaqr.h"
+#include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
 static const wchar_t* kVer = L"1.4";
@@ -62,6 +63,7 @@ static bool       s_support;
 static wchar_t    s_unit[24] = L"—";
 static int        s_speed = -1;      // km/h, -1 not known
 static bool       s_night;           // VestaHome's night ("night" subscribed): the phone's night sensor
+static char       s_btUnit[24], s_btPhone[24];   // VestaHome's "bt": the unit's address, the phone connected
 static SplashKind s_splash;          // shown now (SPLASH_NONE: not)
 static bool       s_splashShown;     // in this session already
 static DWORD      s_splashAt;
@@ -73,7 +75,7 @@ static void Declare()
 {
     VhapSend(s_addon.vh, s_addon.self, L"screen\tid=auto\ttitle=Android Auto\ticon=androidauto\tnav=1\town=1");
     VhapSend(s_addon.vh, s_addon.self, L"window\tscreen=auto\thwnd=%08X", (unsigned)(UINT_PTR)s_own);
-    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car,night,keys");   // (keys: the wheel's, while our screen is in front)
+    VhapSend(s_addon.vh, s_addon.self, L"subscribe\twhat=gps,car,night,keys,bt");   // (keys: the wheel's, while our screen is in front)
 }
 
 // ---- Android Auto by cable (step 3, 2026-11-15; the user: the cable gives Android Auto while this screen is open,
@@ -194,6 +196,17 @@ static void Receive(const wchar_t* cmd)
         s_speed = _wtoi(sp);
         if (VhapField(cmd, L"lat", la, 24) && VhapField(cmd, L"lon", lo, 24))
             AaSendLocation(s_aa, wcstod(la, NULL), wcstod(lo, NULL), s_speed, _wtoi(co));
+    } else if (!wcsncmp(cmd, L"bt\t", 3)) {   // (the next session offers Bluetooth with it; the phone: at once)
+        wchar_t w[24];
+        VhapField(cmd, L"unit", w, 24);
+        WideCharToMultiByte(CP_ACP, 0, w, -1, s_btUnit, sizeof(s_btUnit), NULL, NULL);
+        w[0] = 0;
+        VhapField(cmd, L"phone", w, 24);
+        WideCharToMultiByte(CP_ACP, 0, w, -1, s_btPhone, sizeof(s_btPhone), NULL, NULL);
+        if (s_session)
+            strcpy(s_aa->btPhone, s_btPhone);
+    } else if (!wcsncmp(cmd, L"nav.tap", 7)) {   // the top bar's turn touched: Android Auto's screen
+        VhapSend(s_addon.vh, s_addon.self, L"open\tscreen=auto");
     } else if (!wcsncmp(cmd, L"night", 5) && VhapField(cmd, L"value", v, 4)) {
         s_night = v[0] == L'1';   // (kept for the next session: told when the phone starts the sensor)
         if (s_session)
@@ -331,6 +344,91 @@ static void AaToCar()
     VhapSend(s_addon.vh, s_addon.self, L"back");
 }
 
+// What the phone tells besides its screen (2026-11-17): its navigation's next turn to VestaHome's top bar ("nav", as
+// OSMapsCE's), what plays and its calls to the log. The session's thread copies, the UI's thread acts.
+enum { WM_AAINFO = WM_APP + 3 };
+static void OnInfo(void*, const AaInfo& in)
+{
+    AaInfo* c = (AaInfo*)malloc(sizeof(AaInfo));
+    if (!c)
+        return;
+    *c = in;
+    if (!PostMessage(s_addon.self, WM_AAINFO, 0, (LPARAM)c))
+        free(c);
+}
+
+static void Utf8W(const char* s, wchar_t* w, int cap)
+{
+    if (MultiByteToWideChar(CP_UTF8, 0, s, -1, w, cap) <= 0)
+        w[0] = 0;
+    w[cap - 1] = 0;
+}
+
+static VNav s_nav;   // the turn told to VestaHome last
+static int  s_navTurn, s_navDistM, s_navDispE3, s_navUnit;
+static wchar_t s_navRoad[64];
+
+static void NavTell()
+{
+    VNav n;
+    memset(&n, 0, sizeof(n));
+    n.on = true;
+    n.turn = s_navTurn;
+    AaDistText(s_navDistM, s_navDispE3, s_navUnit, n.dist, 16);
+    wcsncpy(n.street, s_navRoad, 63);
+    if (!memcmp(&n, &s_nav, sizeof(n)))
+        return;
+    s_nav = n;
+    wchar_t cmd[200];
+    VNavFormat(n, cmd, 200);
+    VhapSend(s_addon.vh, s_addon.self, L"%s", cmd);
+}
+
+static void NavOff()
+{
+    if (!s_nav.on)
+        return;
+    memset(&s_nav, 0, sizeof(s_nav));
+    VhapSend(s_addon.vh, s_addon.self, L"nav\ton=0");
+}
+
+static void TakeInfo(const AaInfo& in)
+{
+    wchar_t a[128], b[128], c[128];
+    Utf8W(in.text[0], a, 128);
+    Utf8W(in.text[1], b, 128);
+    Utf8W(in.text[2], c, 128);
+    switch (in.kind) {
+    case AA_INFO_NAV_STATUS:
+        Log(L"AA: навигация телефона: %s", in.a == 1 ? L"ведёт" : in.a == 3 ? L"перестраивает" : L"не ведёт");
+        if (in.a != 1 && in.a != 3)
+            NavOff();
+        break;
+    case AA_INFO_NAV_TURN:
+        s_navTurn = AaTurnDegrees(in.a, in.b, in.c);
+        wcsncpy(s_navRoad, a, 63);
+        s_navRoad[63] = 0;
+        NavTell();
+        break;
+    case AA_INFO_NAV_DIST:
+        s_navDistM = in.a, s_navDispE3 = in.c, s_navUnit = in.d;
+        NavTell();
+        break;
+    case AA_INFO_PLAY_STATE:
+        Log(L"AA: играет: %s, %s, %d с", a, in.a == 2 ? L"идёт" : in.a == 3 ? L"пауза" : L"стоп", in.b);
+        break;
+    case AA_INFO_PLAY_META:
+        Log(L"AA: трек: %s - %s (%s), %d с", b, a, c, in.a);
+        break;
+    case AA_INFO_PHONE:
+        Log(L"AA: звонки телефона: %d, первый - состояние %d, %s %s", in.b, in.a, a, b);
+        break;
+    case AA_INFO_VOICE:
+        Log(L"AA: голосовой помощник %s", in.a == 1 ? L"слушает" : L"закончил");
+        break;
+    }
+}
+
 static void WaitGone(HANDLE h)   // a session refused: the phone keeps its old one until the cable is out (bench 13.11)
 {
     static u8 junk[16384];
@@ -352,6 +450,11 @@ static void Session(HANDLE h)
         s_aa->sound = OnSound;
         s_aa->native = OnNative;
         s_aa->night = s_night;
+        s_aa->info = OnInfo;
+        strcpy(s_aa->btAddr, s_btUnit);    // (the services are offered at the session's start)
+        strcpy(s_aa->btPhone, s_btPhone);
+        if (!s_btUnit[0])
+            Log(L"AA: адрес Bluetooth ГУ ещё не известен - служба Bluetooth не предложена");
         DWORD seed[4] = { GetTickCount(), (DWORD)(UINT_PTR)h, GetCurrentThreadId(), (DWORD)(UINT_PTR)&seed };
         if (AaConnect(s_aa, seed, sizeof(seed))) {
             SendMessage(s_addon.self, WM_AA, 1, 0);   // (the UI's thread: GStreamer and the windows)
@@ -591,6 +694,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_TIMER && wp == TIMER_STATS)
         Stats();
+    if (msg == WM_AAINFO) {
+        TakeInfo(*(AaInfo*)lp);
+        free((void*)lp);
+        return 0;
+    }
     if (msg == WM_AA) {
         if (wp == 2)
             AaToCar();

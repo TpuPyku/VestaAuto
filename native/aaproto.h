@@ -11,19 +11,26 @@ typedef unsigned char u8;
 
 enum { AA_FIRST = 1, AA_LAST = 2, AA_CONTROL = 4, AA_ENCRYPTED = 8 };
 enum { AA_CH_CONTROL = 0, AA_CH_INPUT = 1, AA_CH_SENSOR = 2, AA_CH_VIDEO = 3, AA_CH_MEDIA = 4, AA_CH_SPEECH = 5,
-       AA_CH_SYSTEM = 6, AA_CH_MIC = 7 };
+       AA_CH_SYSTEM = 6, AA_CH_MIC = 7,
+       // (2026-11-17, "по максимуму"; aasdk / opencardev aap_protobuf): Bluetooth - the phone takes the car's HFP for
+       // calls; the navigation's next turn (as enums, no pictures); what plays; the phone's calls
+       AA_CH_BT = 8, AA_CH_NAV = 9, AA_CH_PLAYBACK = 10, AA_CH_PHONE = 11 };
 enum {   // the control channel's message ids
     AA_VERSION_REQUEST = 0x01, AA_VERSION_RESPONSE = 0x02, AA_SSL_HANDSHAKE = 0x03, AA_AUTH_COMPLETE = 0x04,
     AA_DISCOVERY_REQUEST = 0x05, AA_DISCOVERY_RESPONSE = 0x06, AA_OPEN_REQUEST = 0x07, AA_OPEN_RESPONSE = 0x08,
     AA_PING_REQUEST = 0x0B, AA_PING_RESPONSE = 0x0C, AA_NAV_FOCUS_REQUEST = 0x0D, AA_NAV_FOCUS_RESPONSE = 0x0E,
-    AA_SHUTDOWN_REQUEST = 0x0F, AA_AUDIO_FOCUS_REQUEST = 0x12, AA_AUDIO_FOCUS_RESPONSE = 0x13
+    AA_SHUTDOWN_REQUEST = 0x0F, AA_VOICE_SESSION = 0x11, AA_AUDIO_FOCUS_REQUEST = 0x12, AA_AUDIO_FOCUS_RESPONSE = 0x13
 };
 enum {   // the media channels' ids (sound, video, microphone), the sensors', the input's
     AA_MEDIA_TS = 0x0000, AA_MEDIA = 0x0001, AA_SETUP_REQUEST = 0x8000, AA_START = 0x8001, AA_STOP = 0x8002,
     AA_SETUP_RESPONSE = 0x8003, AA_MEDIA_ACK = 0x8004, AA_MIC_REQUEST = 0x8005, AA_MIC_RESPONSE = 0x8006,
     AA_VIDEO_FOCUS_REQUEST = 0x8007, AA_VIDEO_FOCUS = 0x8008,
     AA_SENSOR_START_REQUEST = 0x8001, AA_SENSOR_START_RESPONSE = 0x8002, AA_SENSOR_EVENT = 0x8003,
-    AA_INPUT_EVENT = 0x8001, AA_BINDING_REQUEST = 0x8002, AA_BINDING_RESPONSE = 0x8003
+    AA_INPUT_EVENT = 0x8001, AA_BINDING_REQUEST = 0x8002, AA_BINDING_RESPONSE = 0x8003,
+    AA_BT_PAIR_REQUEST = 0x8001, AA_BT_PAIR_RESPONSE = 0x8002, AA_BT_AUTH_DATA = 0x8003, AA_BT_AUTH_RESULT = 0x8004,
+    AA_NAV_STATUS = 0x8003, AA_NAV_TURN = 0x8004, AA_NAV_DISTANCE = 0x8005,
+    AA_PLAYBACK_STATUS = 0x8001, AA_PLAYBACK_META = 0x8003,
+    AA_PHONE_STATUS = 0x8001
 };
 enum { AA_SENSOR_LOCATION = 1, AA_SENSOR_SPEED = 3, AA_SENSOR_NIGHT = 10, AA_SENSOR_DRIVING = 13 };
 enum { AA_PRESS = 0, AA_RELEASE = 1, AA_DRAG = 2 };
@@ -74,7 +81,8 @@ int  AaFrameWhole(u8* out, int cap, int channel, int flags, const u8* payload, i
 void AaVersionRequest(AaBuf* b);                       // 1.1
 bool AaVersionResponse(const u8* m, int n, int* major, int* minor, int* status);
 void AaMessage(AaBuf* b, int id);                      // a message's id; its body after it
-void AaDiscoveryResponse(AaBuf* b, const char* name);  // the services offered (OpenAuto's set, bench 2026-11-13)
+// btAddr: the unit's Bluetooth address "AA:BB:..." (VestaHome's "bt"); "" - no Bluetooth service offered.
+void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr);  // the services offered (OpenAuto's set, bench 2026-11-13)
 void AaOpenResponse(AaBuf* b);
 void AaSetupResponse(AaBuf* b);
 void AaVideoFocus(AaBuf* b, bool projected = true);   // false: the unit's own screen in front
@@ -86,6 +94,17 @@ void AaNight(AaBuf* b, bool on);
 // degrees x 1e6 (2026-11-17: VestaHome's GPS - the phone's navigation needs no phone GPS in the car).
 void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int bearingE6);
 void AaSpeed(AaBuf* b, int speedE3);   // m/s x 1e3
+// The phone asks to pair: success, and whether the unit already is (then the phone only opens HFP).
+void AaBtPairResponse(AaBuf* b, bool alreadyPaired);
+// A field's text (a string / bytes field) into out (cut at cap - 1, zero-ended); false - none.
+bool PbText(const u8* d, int n, int field, char* out, int cap);
+// The navigation's turn for VestaHome's top bar (vnav): AA's event (NextTurnEvent: 3 slight, 4 turn, 5 sharp, 6 U-turn,
+// 7/8 ramps, 9 fork, 10 merge, 11-13 roundabout, 14 straight, 19 destination), side (1 left, 2 right), its angle
+// (0: none) -> degrees -180..180 (+ right), 998 a roundabout, 999 the finish.
+int  AaTurnDegrees(int event, int side, int angle);
+// The distance to it as VestaHome shows it: "350 м", "1,2 км", "15 км" - from the phone's display value (x 1e3, its
+// unit: 1 m, 2/3 km) or, without one, from the metres.
+void AaDistText(int meters, int displayE3, int unit, wchar_t* out, int cap);
 void AaPingResponse(AaBuf* b, const u8* request, int len);
 void AaAudioFocusResponse(AaBuf* b, int focusType);
 // The unit's audio focus told unasked: 1 gain, 2 transient, 3 loss (another source: the phone pauses its music).

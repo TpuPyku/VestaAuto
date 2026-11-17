@@ -4,7 +4,9 @@
 #include <stdlib.h>
 
 static const int kJoinCap[AA_CHANNELS] = { AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_VIDEO,
-                                           AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_SMALL };
+                                           AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_SMALL,
+                                           AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN_VIDEO,   // (what plays: its cover)
+                                           AA_JOIN_SMALL };
 enum { kConnectWaits = 10, kHandshakeSteps = 30 };   // reads with nothing (AOA1: - 1 s each); TLS's turns
 
 bool AaOpen(AaSession* s, const AaLink& link, AaVideoFn video, void* videoCtx, AaLogFn log, const char* certPem,
@@ -179,7 +181,7 @@ static void Control(AaSession* s, int id, const u8* body, int len)
 {
     Reply r;
     if (id == AA_DISCOVERY_REQUEST) {
-        AaDiscoveryResponse(&r.b, "VestaHome");
+        AaDiscoveryResponse(&r.b, "VestaHome", s->btAddr);
         s->log(L"AA: телефон спросил службы - видео 800x480, касания, датчики");
     } else if (id == AA_PING_REQUEST) {
         AaPingResponse(&r.b, body, len);
@@ -187,6 +189,14 @@ static void Control(AaSession* s, int id, const u8* body, int len)
         AaAudioFocusResponse(&r.b, (int)PbGet(body, len, 1, 1));
     } else if (id == AA_NAV_FOCUS_REQUEST) {
         AaNavFocusResponse(&r.b);
+    } else if (id == AA_VOICE_SESSION) {   // the assistant listens / is done
+        AaInfo in;
+        memset(&in, 0, sizeof(in));
+        in.kind = AA_INFO_VOICE;
+        in.a = (int)PbGet(body, len, 1, 0);
+        if (s->info)
+            s->info(s->infoCtx, in);
+        return;
     } else {
         if (id == AA_SHUTDOWN_REQUEST)
             s->stop = true;
@@ -302,8 +312,108 @@ static bool Sound(AaSession* s, int ch, int id, const u8* body, int len)
     return true;
 }
 
+static void Inform(AaSession* s, AaInfo& in)
+{
+    if (s->info)
+        s->info(s->infoCtx, in);
+}
+
+// Bluetooth: the phone asks to pair - "already paired" when it is the phone the unit has (it then only opens HFP:
+// its calls go the car's way), otherwise success and it pairs over Bluetooth (VestaHome asks the user)
+static bool Bt(AaSession* s, int id, const u8* body, int len)
+{
+    if (id != AA_BT_PAIR_REQUEST) {
+        s->log(L"AA: Bluetooth: сообщение %04X", id);
+        return id == AA_BT_AUTH_RESULT;
+    }
+    char phone[24];
+    PbText(body, len, 1, phone, sizeof(phone));
+    bool already = s->btPhone[0] && !_stricmp(phone, s->btPhone);
+    Reply r;
+    AaBtPairResponse(&r.b, already);
+    Send(s, AA_CH_BT, r.b);
+    s->log(L"AA: Bluetooth: телефон %S просит сопряжение (способ %d) - %s", phone, (int)PbGet(body, len, 2, 0),
+           already ? L"уже сопряжён с ГУ" : L"не тот, что подключён к ГУ: пусть сопрягается");
+    return true;
+}
+
+static bool Nav(AaSession* s, int id, const u8* body, int len)
+{
+    AaInfo in;
+    memset(&in, 0, sizeof(in));
+    if (id == AA_NAV_STATUS) {
+        in.kind = AA_INFO_NAV_STATUS;
+        in.a = (int)PbGet(body, len, 1, 0);
+    } else if (id == AA_NAV_TURN) {
+        in.kind = AA_INFO_NAV_TURN;
+        PbText(body, len, 1, in.text[0], sizeof(in.text[0]));
+        in.b = (int)PbGet(body, len, 2, 3);
+        in.a = (int)PbGet(body, len, 3, 0);
+        in.c = (int)PbGet(body, len, 6, 0);
+    } else if (id == AA_NAV_DISTANCE) {
+        in.kind = AA_INFO_NAV_DIST;
+        in.a = (int)PbGet(body, len, 1, 0);
+        in.b = (int)PbGet(body, len, 2, 0);
+        in.c = (int)PbGet(body, len, 3, 0);
+        in.d = (int)PbGet(body, len, 4, 0);
+    } else {
+        s->log(L"AA: навигация: сообщение %04X, %d Б", id, len);   // (newer ones: the steps, the position)
+        return true;
+    }
+    Inform(s, in);
+    return true;
+}
+
+static bool Playback(AaSession* s, int id, const u8* body, int len)
+{
+    AaInfo in;
+    memset(&in, 0, sizeof(in));
+    if (id == AA_PLAYBACK_STATUS) {
+        in.kind = AA_INFO_PLAY_STATE;
+        in.a = (int)PbGet(body, len, 1, 0);
+        PbText(body, len, 2, in.text[0], sizeof(in.text[0]));
+        in.b = (int)PbGet(body, len, 3, 0);
+    } else if (id == AA_PLAYBACK_META) {
+        in.kind = AA_INFO_PLAY_META;
+        for (int i = 0; i < 3; i++)
+            PbText(body, len, 1 + i, in.text[i], sizeof(in.text[i]));
+        in.a = (int)PbGet(body, len, 6, 0);
+    } else {
+        return false;
+    }
+    Inform(s, in);
+    return true;
+}
+
+static bool PhoneStatus(AaSession* s, int id, const u8* body, int len)
+{
+    if (id != AA_PHONE_STATUS)
+        return false;
+    AaInfo in;
+    memset(&in, 0, sizeof(in));
+    in.kind = AA_INFO_PHONE;
+    int at = 0;
+    PbField f;
+    while (PbNext(body, len, &at, &f))
+        if (f.field == 1 && f.wire == 2 && in.b++ == 0) {   // the first call
+            in.a = (int)PbGet(f.data, f.len, 1, 0);
+            PbText(f.data, f.len, 3, in.text[0], sizeof(in.text[0]));
+            PbText(f.data, f.len, 4, in.text[1], sizeof(in.text[1]));
+        }
+    Inform(s, in);
+    return true;
+}
+
 static bool Other(AaSession* s, int ch, int id, const u8* body, int len)   // sound, microphone, input: answered only
 {
+    if (ch == AA_CH_BT)
+        return Bt(s, id, body, len);
+    if (ch == AA_CH_NAV)
+        return Nav(s, id, body, len);
+    if (ch == AA_CH_PLAYBACK)
+        return Playback(s, id, body, len);
+    if (ch == AA_CH_PHONE)
+        return PhoneStatus(s, id, body, len);
     if (ch >= AA_CH_MEDIA && ch <= AA_CH_SYSTEM)
         return Sound(s, ch, id, body, len);
     Reply r;
