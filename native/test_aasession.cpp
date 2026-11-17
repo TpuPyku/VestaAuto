@@ -547,6 +547,14 @@ static const AaInfo* InfoOf(int kind)
     return NULL;
 }
 
+static char s_micLog[16];
+static void OnMic(void*, bool open)
+{
+    size_t n = strlen(s_micLog);
+    if (n < sizeof(s_micLog) - 1)
+        s_micLog[n] = open ? '1' : '0', s_micLog[n + 1] = 0;
+}
+
 static void TestServices()
 {
     Phone(0);
@@ -564,8 +572,22 @@ static void TestServices()
     Send(AA_CH_PLAYBACK, AA_PLAYBACK_META, (const u8*)"\x0a\x04Song\x12\x06" "Artist\x22\x04\xff\xd8\xff\xe0\x30\xb4\x01", 23);
     Send(AA_CH_PHONE, AA_PHONE_STATUS, (const u8*)"\x0a\x0b\x08\x04\x1a\x03" "123" "\x22\x02Me", 13);
     Send(AA_CH_CONTROL, AA_VOICE_SESSION, (const u8*)"\x08\x01", 2);
+    s_s.mic = OnMic;
+    s_micLog[0] = 0;
+    Send(AA_CH_MIC, AA_MIC_REQUEST, (const u8*)"\x08\x01\x20\x04", 4);   // the assistant listens
+    Send(AA_CH_MIC, AA_MIC_REQUEST, (const u8*)"\x08\x00", 2);           // and is done
     s_endWhenEmpty = true;
     AaRun(&s_s);
+    Check(!strcmp(s_micLog, "10"), "microphone: opened, then closed - the add-on told each");
+    Check(Got(AA_CH_MIC, AA_MIC_RESPONSE) && Got(AA_CH_MIC, AA_MIC_RESPONSE, 1), "microphone: each request answered");
+    static const u8 voice[6] = { 1, 2, 3, 4, 5, 6 };
+    AaSendMic(&s_s, voice, sizeof(voice), 0x0102030405060708ULL);
+    const Heard_* m = Got(AA_CH_MIC, AA_MEDIA_TS);
+    Check(m && m->bl == 14 && m->b[0] == 1 && m->b[7] == 8 && !memcmp(m->b + 8, voice, 6),
+          "microphone: the unit's sound to the phone - its time (8 bytes) and the PCM");
+    static u8 frame[4096];   // a whole frame as the guide asks: 2048 samples
+    AaSendMic(&s_s, frame, sizeof(frame), 1);
+    Check(Got(AA_CH_MIC, AA_MEDIA_TS, 1) != NULL, "microphone: a whole 2048-sample frame sent too");
     s_endWhenEmpty = false;
     const Heard_* h = Got(AA_CH_BT, AA_BT_PAIR_RESPONSE), *h2 = Got(AA_CH_BT, AA_BT_PAIR_RESPONSE, 1);
     Check(h && PbGet(h->b, h->bl, 1, 9) == 0 && PbGet(h->b, h->bl, 2, 9) == 1,

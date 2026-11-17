@@ -337,6 +337,92 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
         PcmPlay(&o, pcm, len);
 }
 
+// The microphone (2026-11-17, the user: "доделывай голосового помощника"): while the phone keeps it open (its
+// assistant listens) the unit's waveIn, 16 kHz mono 16-bit (Google's guide: frames of 2048 samples, no noise
+// reduction, no AGC - the system's plain input), goes to the phone. No input device: logged, the assistant stays deaf.
+enum { WM_AAMIC = WM_APP + 4, kMicBufs = 4, kMicBytes = 4096 };
+static HWAVEIN  s_micIn;
+static WAVEHDR  s_micHdr[kMicBufs];
+static char     s_micMem[kMicBufs][kMicBytes];
+static HANDLE   s_micEv, s_micThread;
+static volatile bool s_micOn;
+
+static void OnMic(void*, bool open)   // the session's thread
+{
+    PostMessage(s_addon.self, WM_AAMIC, open ? 1 : 0, 0);
+}
+
+static DWORD WINAPI MicThread(LPVOID)
+{
+    while (s_micOn) {
+        WaitForSingleObject(s_micEv, 500);
+        for (int i = 0; i < kMicBufs && s_micOn; i++) {
+            WAVEHDR& h = s_micHdr[i];
+            if (!(h.dwFlags & WHDR_DONE))
+                continue;
+            if (h.dwBytesRecorded && s_session)
+                AaSendMic(s_aa, (const u8*)h.lpData, (int)h.dwBytesRecorded, (unsigned __int64)GetTickCount() * 1000);
+            h.dwFlags &= ~WHDR_DONE;
+            h.dwBytesRecorded = 0;
+            waveInAddBuffer(s_micIn, &h, sizeof(h));
+        }
+    }
+    return 0;
+}
+
+static void MicStop()
+{
+    if (!s_micIn)
+        return;
+    s_micOn = false;
+    if (s_micThread) {
+        SetEvent(s_micEv);
+        WaitForSingleObject(s_micThread, 2000);
+        CloseHandle(s_micThread);
+        s_micThread = NULL;
+    }
+    waveInReset(s_micIn);
+    for (int i = 0; i < kMicBufs; i++)
+        waveInUnprepareHeader(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
+    waveInClose(s_micIn);
+    s_micIn = NULL;
+    Log(L"AA: микрофон ГУ закрыт");
+}
+
+static void MicStart()
+{
+    if (s_micIn)
+        return;
+    UINT devs = waveInGetNumDevs();
+    WAVEFORMATEX wf;
+    memset(&wf, 0, sizeof(wf));
+    wf.wFormatTag = WAVE_FORMAT_PCM;
+    wf.nChannels = 1;
+    wf.nSamplesPerSec = 16000;
+    wf.wBitsPerSample = 16;
+    wf.nBlockAlign = 2;
+    wf.nAvgBytesPerSec = 32000;
+    if (!s_micEv)
+        s_micEv = CreateEvent(NULL, FALSE, FALSE, NULL);
+    MMRESULT r = devs ? waveInOpen(&s_micIn, WAVE_MAPPER, &wf, (DWORD_PTR)s_micEv, 0, CALLBACK_EVENT) : MMSYSERR_NODRIVER;
+    if (r != MMSYSERR_NOERROR) {
+        s_micIn = NULL;
+        Log(L"AA: микрофон ГУ не открылся (устройств записи %u, ошибка %u) - помощник не слышит", devs, (unsigned)r);
+        return;
+    }
+    for (int i = 0; i < kMicBufs; i++) {
+        memset(&s_micHdr[i], 0, sizeof(WAVEHDR));
+        s_micHdr[i].lpData = s_micMem[i];
+        s_micHdr[i].dwBufferLength = kMicBytes;
+        waveInPrepareHeader(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
+        waveInAddBuffer(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
+    }
+    s_micOn = true;
+    s_micThread = CreateThread(NULL, 0, MicThread, NULL, 0, NULL);
+    waveInStart(s_micIn);
+    Log(L"AA: микрофон ГУ открыт (устройств записи %u): 16 кГц моно - телефону", devs);
+}
+
 static void SoundTell(int ch, bool on)   // the UI's thread
 {
     if (ch == AA_CH_MEDIA && on)
@@ -346,8 +432,9 @@ static void SoundTell(int ch, bool on)   // the UI's thread
     Log(L"AA: звук канала %d - %s", ch, on ? L"начался" : L"кончился");
 }
 
-static void SoundOff()   // the session over: the players closed, a prompt's radio back
+static void SoundOff()   // the session over: the players closed, a prompt's radio back, the microphone off
 {
+    MicStop();
     int dropped = 0;
     for (int ch = 0; ch < AA_CHANNELS; ch++) {
         dropped += s_pcm[ch].dropped;
@@ -549,6 +636,7 @@ static void Session(HANDLE h)
         s_aa->native = OnNative;
         s_aa->night = s_night;
         s_aa->info = OnInfo;
+        s_aa->mic = OnMic;
         strcpy(s_aa->btAddr, s_btUnit);    // (the services are offered at the session's start)
         strcpy(s_aa->btPhone, s_btPhone);
         if (!s_btUnit[0])
@@ -792,6 +880,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_TIMER && wp == TIMER_STATS)
         Stats();
+    if (msg == WM_AAMIC) {
+        if (wp)
+            MicStart();
+        else
+            MicStop();
+        return 0;
+    }
     if (msg == WM_AAINFO) {
         TakeInfo(*(AaInfo*)lp);
         free((void*)lp);

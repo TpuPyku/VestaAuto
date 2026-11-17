@@ -96,6 +96,8 @@ void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int
 void AaSpeed(AaBuf* b, int speedE3);   // m/s x 1e3
 // The phone asks to pair: success, and whether the unit already is (then the phone only opens HFP).
 void AaBtPairResponse(AaBuf* b, bool alreadyPaired);
+// The microphone's sound to the phone: a media message with its time (8 bytes, microseconds), then the PCM.
+void AaMicFrame(AaBuf* b, unsigned __int64 timeUs, const u8* pcm, int len);
 // A field's text (a string / bytes field) into out (cut at cap - 1, zero-ended); false - none.
 bool PbText(const u8* d, int n, int field, char* out, int cap);
 // The navigation's turn for VestaHome's top bar (vnav): AA's event (NextTurnEvent: 3 slight, 4 turn, 5 sharp, 6 U-turn,

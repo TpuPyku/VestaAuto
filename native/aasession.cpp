@@ -426,8 +426,13 @@ static bool Other(AaSession* s, int ch, int id, const u8* body, int len)   // so
     Reply r;
     if (ch == AA_CH_INPUT && id == AA_BINDING_REQUEST)
         AaBindingResponse(&r.b);
-    else if (ch == AA_CH_MIC && id == AA_MIC_REQUEST)
+    else if (ch == AA_CH_MIC && id == AA_MIC_REQUEST) {   // (open = field 1: the assistant listens / is done)
         AaMicResponse(&r.b);
+        bool open = PbGet(body, len, 1, 0) != 0;
+        s->log(L"AA: микрофон %s", open ? L"открыт (помощник слушает)" : L"закрыт");
+        if (s->mic)
+            s->mic(s->micCtx, open);
+    }
     else
         return false;
     Send(s, ch, r.b);
@@ -533,6 +538,15 @@ void AaSendLocation(AaSession* s, double lat, double lon, int kmh, int course)
         AaSpeed(&r.b, speedE3);
         Send(s, AA_CH_SENSOR, r.b);
     }
+}
+
+void AaSendMic(AaSession* s, const u8* pcm, int len, unsigned __int64 timeUs)
+{
+    u8 room[4096 + 64];   // (a whole frame: 2048 samples, more than a Reply holds)
+    AaBuf b;
+    AaInit(&b, room, sizeof(room));
+    AaMicFrame(&b, timeUs, pcm, len);
+    Send(s, AA_CH_MIC, b);
 }
 
 void AaSetNight(AaSession* s, bool on)

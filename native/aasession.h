@@ -71,6 +71,8 @@ struct AaSession {
     int              videoSession, audioSession[AA_CHANNELS], frames;
     int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
+    void           (*mic)(void* ctx, bool open);   // set after AaOpen: the phone opens / closes the microphone (the
+    void*            micCtx;                       // assistant listens); on the session's thread; NULL - only answered
     AaInfoFn         info;           // set after AaOpen; NULL - only logged
     void*            infoCtx;
     char             btAddr[24];     // set after AaOpen: the unit's Bluetooth address ("" - no Bluetooth service)
@@ -99,6 +101,8 @@ void AaSendAudioLoss(AaSession* s);
 void AaSendLocation(AaSession* s, double lat, double lon, int kmh, int course);
 // VestaHome's night: kept, told at once if the phone started the night sensor. From any thread.
 void AaSetNight(AaSession* s, bool on);
+// The unit's microphone to the phone (the assistant): 16 kHz mono 16-bit PCM, its time in microseconds. Any thread.
+void AaSendMic(AaSession* s, const u8* pcm, int len, unsigned __int64 timeUs);
 void AaClose(AaSession* s);
 
 #endif

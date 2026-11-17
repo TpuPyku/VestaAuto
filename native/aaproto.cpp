@@ -412,6 +412,16 @@ void AaSpeed(AaBuf* b, int speedE3)
     SensorEvent(b, AA_SENSOR_SPEED, speedE3);
 }
 
+void AaMicFrame(AaBuf* b, unsigned __int64 timeUs, const u8* pcm, int len)
+{
+    AaMessage(b, AA_MEDIA_TS);
+    u8 t[8];
+    for (int i = 0; i < 8; i++)
+        t[i] = (u8)(timeUs >> (56 - 8 * i));
+    AaBytes(b, t, 8);
+    AaBytes(b, pcm, len);
+}
+
 void AaBtPairResponse(AaBuf* b, bool alreadyPaired)
 {
     AaMessage(b, AA_BT_PAIR_RESPONSE);
