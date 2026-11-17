@@ -12,6 +12,7 @@
 #include "aasound.h"
 #include "aasplash.h"
 #include "aaqr.h"
+#include "resample.h"   // the music 48 -> 44.1 kHz
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
@@ -292,19 +293,48 @@ static void OnVideo(void*, const u8* au, int len)
 static PcmOut s_pcm[AA_CHANNELS];
 static bool   s_speech;   // a prompt's "voice on=1" sent, its "on=0" not yet
 
+// The music at the unit's own rate (2026-11-17, the user: "через АА работает хуже чем через БТ"): the phone's 48 kHz
+// turned into 44.1 kHz here (resample.cpp), as VestaHome's player plays, not by the system's crude conversion.
+enum { kMediaOut = 44100, kRsFrames = 4096 };
+static Resampler s_rs;
+static bool      s_rsReady;
+static short     s_rsOut[(kRsFrames + 64) * 2];
+
+static void MediaPlay(PcmOut& o, const u8* pcm, int len)
+{
+    if (!s_rsReady) {
+        ResampleInit(&s_rs, 48000, kMediaOut);
+        s_rsReady = true;
+    }
+    const short* in = (const short*)pcm;
+    for (int frames = len / 4; frames > 0;) {
+        int n = frames < kRsFrames ? frames : kRsFrames;
+        int made = Resample(&s_rs, in, n, s_rsOut, kRsFrames + 64);
+        if (made)
+            PcmPlay(&o, (const BYTE*)s_rsOut, made * 4);
+        in += n * 2;
+        frames -= n;
+    }
+}
+
 static void OnSound(void*, int ch, int event, const u8* pcm, int len)
 {
     PcmOut& o = s_pcm[ch];
     bool media = ch == AA_CH_MEDIA;
     if (event != AA_SOUND_DATA) {
+        if (media && event == AA_SOUND_START)
+            s_rsReady = false;   // (a new stream: no tail of the last)
         PostMessage(s_addon.self, WM_AASOUND, ch, event == AA_SOUND_START);
         return;
     }
-    if (!o.h && !PcmOpen(&o, media ? 48000 : 16000, media ? 2 : 1)) {
+    if (!o.h && !PcmOpen(&o, media ? kMediaOut : 16000, media ? 2 : 1)) {
         Log(L"AA: звук канала %d - waveOut не открылся", ch);
         return;
     }
-    PcmPlay(&o, pcm, len);
+    if (media)
+        MediaPlay(o, pcm, len);
+    else
+        PcmPlay(&o, pcm, len);
 }
 
 static void SoundTell(int ch, bool on)   // the UI's thread
