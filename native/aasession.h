@@ -39,6 +39,8 @@ struct AaSession {
     AaLogFn          log;
     AaSoundFn        sound;       // set after AaOpen; NULL - the sound only acknowledged
     void*            soundCtx;
+    void           (*native)(void* ctx);   // set after AaOpen: the phone gave the screen to the car (AA's "exit"),
+    void*            nativeCtx;            // called on the session's thread; NULL - only answered
     AaTls            tls;
     CRITICAL_SECTION lock;        // the TLS and the link's writes: the session's thread and the touches
     bool             lockOn;

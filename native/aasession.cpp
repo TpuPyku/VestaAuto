@@ -238,9 +238,15 @@ static bool Video(AaSession* s, int id, u8* body, int len)   // false: not answe
             s->configLen = len;
         }
         Ack(s, AA_CH_VIDEO, s->videoSession);
-    } else if (id == AA_VIDEO_FOCUS_REQUEST) {
-        AaVideoFocus(&r.b);
+    } else if (id == AA_VIDEO_FOCUS_REQUEST) {   // its mode (field 2): 1 the phone's screen, 2 the car's (AA's "exit")
+        bool native = PbGet(body, len, 2, 1) == 2;
+        AaVideoFocus(&r.b, !native);
         Send(s, AA_CH_VIDEO, r.b);
+        if (native) {
+            s->log(L"AA: телефон отдал экран машине (выход из Android Auto)");
+            if (s->native)
+                s->native(s->nativeCtx);
+        }
     } else {
         return false;
     }

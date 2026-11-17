@@ -302,6 +302,23 @@ static void SoundOff()   // the session over: the players closed, a prompt's rad
         Log(L"AA: звука выброшено кусков (очередь полна): %d", dropped);
 }
 
+// AA's "exit" (the user 17.11: a black screen until the cable out or MUTE twice): the phone gave the screen to the
+// car - VestaHome comes back, the session stays (the Android Auto icon shows it again).
+static void OnNative(void*)
+{
+    PostMessage(s_addon.self, WM_AA, 2, 0);   // (the UI's thread)
+}
+
+static void AaToCar()
+{
+    if (!IsWindowVisible(s_own))
+        return;
+    HideVideo();
+    SplashStop();
+    ShowWindow(s_own, SW_HIDE);
+    VhapSend(s_addon.vh, s_addon.self, L"back");
+}
+
 static void WaitGone(HANDLE h)   // a session refused: the phone keeps its old one until the cable is out (bench 13.11)
 {
     static u8 junk[16384];
@@ -321,6 +338,7 @@ static void Session(HANDLE h)
         s_noCert = true;
     } else {
         s_aa->sound = OnSound;
+        s_aa->native = OnNative;
         DWORD seed[4] = { GetTickCount(), (DWORD)(UINT_PTR)h, GetCurrentThreadId(), (DWORD)(UINT_PTR)&seed };
         if (AaConnect(s_aa, seed, sizeof(seed))) {
             SendMessage(s_addon.self, WM_AA, 1, 0);   // (the UI's thread: GStreamer and the windows)
@@ -561,7 +579,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_TIMER && wp == TIMER_STATS)
         Stats();
     if (msg == WM_AA) {
-        AaScreen(wp != 0);
+        if (wp == 2)
+            AaToCar();
+        else
+            AaScreen(wp != 0);
         return 0;
     }
     if (msg == WM_AASOUND) {

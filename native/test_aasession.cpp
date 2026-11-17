@@ -506,12 +506,20 @@ static void Split(int ch, int id, int len)   // a message of len body bytes in t
     Raw(ch, AA_LAST | AA_ENCRYPTED, rec, n, 0);
 }
 
+static int s_native;
+static void OnNative(void*)
+{
+    s_native++;
+}
+
 static void TestRest()
 {
     Phone(0);
     Open();
     AaConnect(&s_s, "seed", 4);
     s_s.sound = OnSound;
+    s_s.native = OnNative;
+    s_native = 0;
     s_logN = 0;
     static const u8 ts4[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9 };
     Send(AA_CH_MEDIA, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
@@ -528,6 +536,7 @@ static void TestRest()
     Send(AA_CH_CONTROL, AA_AUDIO_FOCUS_REQUEST, (const u8*)"\x08\x02", 2);
     Send(AA_CH_CONTROL, AA_NAV_FOCUS_REQUEST, (const u8*)"\x08\x01", 2);
     Send(AA_CH_VIDEO, AA_VIDEO_FOCUS_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_VIDEO, AA_VIDEO_FOCUS_REQUEST, (const u8*)"\x08\x00\x10\x02\x18\x01", 6);   // "exit": the screen to the car
     Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x08\x0A\x10\x00", 4);
     Send(AA_CH_SENSOR, AA_SENSOR_START_REQUEST, (const u8*)"\x10\x00\x08\x0D", 4);   // (driving, its kind last)
     Send(AA_CH_VIDEO, AA_MEDIA_TS, ts4, 5);          // (shorter than its timestamp)
@@ -581,6 +590,9 @@ static void TestRest()
     Check(h && PbGet(h->b, h->bl, 1, 99) == 2, "audio focus: a transient one given as transient");
     Check(Got(AA_CH_CONTROL, AA_NAV_FOCUS_RESPONSE) != NULL, "navigation focus: answered");
     Check(Got(AA_CH_VIDEO, AA_VIDEO_FOCUS) != NULL, "video focus asked: given");
+    h = Got(AA_CH_VIDEO, AA_VIDEO_FOCUS, 1);
+    Check(h && PbGet(h->b, h->bl, 1, 99) == 2 && s_native == 1,
+          "AA's exit (the screen asked for the car): native given, the add-on told to go back (HU 17.11: black screen)");
     h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT);
     bool night = false;
     if (h) {
