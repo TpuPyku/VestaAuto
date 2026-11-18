@@ -88,7 +88,7 @@ static bool SendPlain(AaSession* s, const AaBuf& m)   // before TLS: version, ha
 
 static void Send(AaSession* s, int ch, const AaBuf& m, int flags = 0)   // encrypted, one frame; nothing - nothing sent
 {
-    if (m.bad || !m.n)
+    if (m.bad || !m.n || !s->lockOn)   // (closed: a late call from a window that hung - nothing, HU 18.11)
         return;
     EnterCriticalSection(&s->lock);
     if (s->ready && AaTlsWrite(&s->tls, m.p, m.n)) {
@@ -216,6 +216,11 @@ static void Ack(AaSession* s, int ch, int session)
 // A frame out to the decoder: the codec's set, when one came since, put right before it (the room is there)
 static void GiveFrame(AaSession* s, u8* au, int len)
 {
+    if (!s->configLen && s->configAgain && s->configKeepLen) {   // (shown anew: the kept set again)
+        memcpy(s->config, s->configKeep, s->configKeepLen);
+        s->configLen = s->configKeepLen;
+    }
+    s->configAgain = false;
     if (s->configLen) {
         au -= s->configLen;
         memcpy(au, s->config, s->configLen);
@@ -246,6 +251,8 @@ static bool Video(AaSession* s, int id, u8* body, int len)   // false: not answe
         if (len <= AA_CONFIG_MAX) {
             memcpy(s->config, body, len);
             s->configLen = len;
+            memcpy(s->configKeep, body, len);
+            s->configKeepLen = len;
         }
         Ack(s, AA_CH_VIDEO, s->videoSession);
     } else if (id == AA_VIDEO_FOCUS_REQUEST) {   // its mode (field 2): 1 the phone's screen, 2 the car's (AA's "exit")
@@ -516,6 +523,11 @@ void AaRun(AaSession* s)
             return;
     }
     s->log(L"AA: сеанс остановлен, кадров видео %d", s->frames);
+}
+
+void AaVideoAgain(AaSession* s)
+{
+    s->configAgain = true;
 }
 
 void AaSendFocus(AaSession* s, bool on)

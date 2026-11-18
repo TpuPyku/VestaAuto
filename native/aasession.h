@@ -68,6 +68,9 @@ struct AaSession {
     AaJoin           join[AA_CHANNELS];
     u8               config[AA_CONFIG_MAX];      // the video's SPS/PPS (a message without a timestamp), before the next frame
     int              configLen;
+    u8               configKeep[AA_CONFIG_MAX];  // the last set, kept: a new show of the video needs it again
+    int              configKeepLen;
+    volatile bool    configAgain;                // AaVideoAgain: the kept set before the next frame
     int              videoSession, audioSession[AA_CHANNELS], frames;
     int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
@@ -94,6 +97,9 @@ void AaSendKey(AaSession* s, int keycode);   // a wheel key: pressed, then relea
 // The video's focus (2026-11-15, the user: back to VestaHome without the cable out): away - the phone may stop sending;
 // back - it starts again with its codec's set and a key frame. From any thread.
 void AaSendFocus(AaSession* s, bool on);
+// The video shown anew (the decoder started again): the codec's set, kept, goes before the next frame (HU 18.11: the
+// set had gone with a frame shown nowhere - a black screen, the sound on). From any thread.
+void AaVideoAgain(AaSession* s);
 // The sound gone to another source (MODE to the radio, VestaHome's "sound.lost"): the phone is told it lost the
 // audio focus - it pauses its music; it asks for the focus again when played. From any thread.
 void AaSendAudioLoss(AaSession* s);

@@ -473,6 +473,20 @@ static void TestConfigEdge()   // a codec's set of exactly 512 bytes is kept and
     Check(s_videoAus == 1 && s_videoLen == 512 + 4 && s_video[0] == 0x42 && s_video[512] == 1,
           "video: a 512-byte set kept, before the frame");
     Check(Got(AA_CH_MEDIA, AA_MEDIA_ACK) != NULL, "sound with nowhere to go (no player): still acknowledged");
+    // HU 18.11: the set went with a frame shown nowhere (the support splash), the decoder never got it - black.
+    // A new show (AaVideoAgain) puts the kept set before the next frame again.
+    s_videoAus = 0;
+    Send(AA_CH_VIDEO, AA_MEDIA_TS, ts, sizeof(ts));
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    Check(s_videoAus == 1 && s_videoLen == 4, "video: the set once only - the next frame alone");
+    AaVideoAgain(&s_s);
+    s_videoAus = 0;
+    Send(AA_CH_VIDEO, AA_MEDIA_TS, ts, sizeof(ts));
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    Check(s_videoAus == 1 && s_videoLen == 512 + 4 && s_video[0] == 0x42 && s_video[512] == 1,
+          "video shown again: the kept set before its next frame (HU 18.11: black screen, sound on)");
     AaClose(&s_s);
 }
 

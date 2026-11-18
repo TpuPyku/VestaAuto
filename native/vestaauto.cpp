@@ -103,12 +103,20 @@ static void HoldCable(bool on)
 
 static bool SplashStart();
 
+// The UI thread's step now (2026-11-18: the window hung once after "экран убран" and the session never closed - the
+// watchdog below logs where it stands when it stops answering).
+static volatile UINT           s_uiMsg;
+static const wchar_t* volatile s_uiStep = L"";
+
 static void ShowVideo()   // the session's video on our screen; the phone told to send (a key frame first)
 {
     if (s_aaLive || !s_session || SplashStart())
         return;
     wchar_t why[120] = L"";
+    s_uiStep = L"ShowVideo: FeedStart";
+    AaVideoAgain(s_aa);   // (the decoder starts anew: the codec's set before its first frame - HU 18.11, black screen)
     s_aaLive = FeedStart(FEED_LIVE, s_video, L"", why, 120);
+    s_uiStep = L"ShowVideo";
     if (!s_aaLive)
         Log(L"AA: видео не запустилось: %s", why);
     ShowWindow(s_video, SW_SHOW);
@@ -122,7 +130,9 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
     if (!s_aaLive)
         return;
     s_aaLive = false;
+    s_uiStep = L"HideVideo: FeedStop";
     FeedStop();
+    s_uiStep = L"HideVideo";
     ShowWindow(s_video, SW_HIDE);
     if (s_session)
         AaSendFocus(s_aa, false);
@@ -614,6 +624,52 @@ static void TakeInfo(const AaInfo& in)
     }
 }
 
+// The session's thread to the UI's: SendMessage, but at most 10 s - a hung window must not keep the session from closing
+// (HU 18.11: it never logged "телефон отключён", the phone stayed "connected"). SendMessageTimeout looked up at run time.
+typedef LRESULT (WINAPI* SendTimeoutFn)(HWND, UINT, WPARAM, LPARAM, UINT, UINT, PDWORD_PTR);
+static SendTimeoutFn SendTimeout()
+{
+#ifdef UNDER_CE
+    static SendTimeoutFn f = (SendTimeoutFn)GetProcAddress(GetModuleHandle(L"coredll.dll"), L"SendMessageTimeout");
+#else
+    static SendTimeoutFn f = (SendTimeoutFn)GetProcAddress(GetModuleHandle(L"user32.dll"), "SendMessageTimeoutW");
+#endif
+    return f;
+}
+
+static void UiSend(UINT msg, WPARAM wp)
+{
+    SendTimeoutFn f = SendTimeout();
+    DWORD_PTR r = 0;
+    if (!f) {
+        SendMessage(s_addon.self, msg, wp, 0);
+        return;
+    }
+    if (!f(s_addon.self, msg, wp, 0, SMTO_NORMAL, 10000, &r))
+        Log(L"AA: окно не ответило за 10 с (сообщение %04X, шаг «%s») - сеанс дальше без него", (unsigned)s_uiMsg,
+            s_uiStep);
+}
+
+// Every 2 s: the window asked (WM_NULL, 5 s); no answer - logged once a hang, with its message and step.
+static DWORD WINAPI UiWatch(LPVOID)
+{
+    bool told = false;
+    for (;;) {
+        Sleep(2000);
+        SendTimeoutFn f = SendTimeout();
+        DWORD_PTR r = 0;
+        if (!f || !s_addon.self)
+            continue;
+        bool ok = f(s_addon.self, WM_NULL, 0, 0, SMTO_NORMAL, 5000, &r) != 0;
+        if (!ok && !told)
+            Log(L"AA: окно не отвечает 5 с: сообщение %04X, шаг «%s»", (unsigned)s_uiMsg, s_uiStep);
+        if (ok && told)
+            Log(L"AA: окно снова отвечает");
+        told = !ok;
+    }
+    return 0;
+}
+
 static void WaitGone(HANDLE h)   // a session refused: the phone keeps its old one until the cable is out (bench 13.11)
 {
     static u8 junk[16384];
@@ -643,9 +699,9 @@ static void Session(HANDLE h)
             Log(L"AA: адрес Bluetooth ГУ ещё не известен - служба Bluetooth не предложена");
         DWORD seed[4] = { GetTickCount(), (DWORD)(UINT_PTR)h, GetCurrentThreadId(), (DWORD)(UINT_PTR)&seed };
         if (AaConnect(s_aa, seed, sizeof(seed))) {
-            SendMessage(s_addon.self, WM_AA, 1, 0);   // (the UI's thread: GStreamer and the windows)
+            UiSend(WM_AA, 1);   // (the UI's thread: GStreamer and the windows)
             AaRun(s_aa);
-            SendMessage(s_addon.self, WM_AA, 0, 0);
+            UiSend(WM_AA, 0);
         }
         AaClose(s_aa);
     }
@@ -912,6 +968,8 @@ static void KeepFront()
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    s_uiMsg = msg;
+    s_uiStep = L"";
     if (msg == WM_TIMER && wp == TIMER_STATS)
         Stats();
     if (msg == WM_TIMER && wp == TIMER_FRONT)
@@ -1023,6 +1081,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     SetTimer(s_addon.self, VHAP_TIMER_FIND, kFindMs, NULL);
     SetTimer(s_addon.self, TIMER_STATS, kStatsMs, NULL);
     SetTimer(s_addon.self, TIMER_FRONT, 500, NULL);
+    CloseHandle(CreateThread(NULL, 0, UiWatch, NULL, 0, NULL));
     MSG m;
     while (GetMessage(&m, NULL, 0, 0)) {
         TranslateMessage(&m);
