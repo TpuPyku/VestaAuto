@@ -141,15 +141,7 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
 
 static void SupportCheck()   // at the start
 {
-    LicenseUnitId(s_unit);
-    wchar_t path[MAX_PATH];
-    DWORD n = GetModuleFileName(NULL, path, MAX_PATH);
-    while (n && path[n - 1] != L'\\')
-        n--;
-    wcscpy(path + n, L"VestaLicense.key");
-    s_support = LicenseFileValid(L"\\ResidentFlash\\VestaHome\\VestaLicense.key", s_unit, NULL) ||   // (VestaHome's
-                // folder since 2026-10-27, its installer moves an older \SDMMC\VestaHome there)
-                LicenseFileValid(path, s_unit, NULL);
+    s_support = LicenseUnitLevel(s_unit) >= LICENSE_SUPPORTER;   // (a subscriber's key or a co-author's)
     Log(L"AA: ID ГУ %s, ключ поддержки %s", s_unit, s_support ? L"есть" : L"нет");
 }
 
