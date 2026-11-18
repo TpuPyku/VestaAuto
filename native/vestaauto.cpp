@@ -147,7 +147,8 @@ static void SupportCheck()   // at the start
     while (n && path[n - 1] != L'\\')
         n--;
     wcscpy(path + n, L"VestaLicense.key");
-    s_support = LicenseFileValid(L"\\SDMMC\\VestaHome\\VestaLicense.key", s_unit, NULL) ||
+    s_support = LicenseFileValid(L"\\ResidentFlash\\VestaHome\\VestaLicense.key", s_unit, NULL) ||   // (VestaHome's
+                // folder since 2026-10-27, its installer moves an older \SDMMC\VestaHome there)
                 LicenseFileValid(path, s_unit, NULL);
     Log(L"AA: ID ГУ %s, ключ поддержки %s", s_unit, s_support ? L"есть" : L"нет");
 }
