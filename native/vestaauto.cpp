@@ -126,6 +126,8 @@ static void ShowVideo()   // the session's video on our screen; the phone told t
     s_refocus = true;
 }
 
+static bool s_leaving;   // AA's own exit: the session ends (AaToCar .. AaScreen(false))
+
 static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the overlay goes (it stays over all
 {                         // otherwise), the session stays - the phone told it may stop
     if (!s_aaLive)
@@ -137,7 +139,7 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
     ShowWindow(s_video, SW_HIDE);
     if (s_session)
         AaSendFocus(s_aa, false);
-    Log(L"AA: экран убран, сеанс держится (значок Android Auto вернёт)");
+    Log(s_leaving ? L"AA: экран убран" : L"AA: экран убран, сеанс держится (значок Android Auto вернёт)");
 }
 
 static void SupportCheck()   // at the start
@@ -482,6 +484,7 @@ static void AaToCar()
 {
     NavOff();   // (the turn left in VestaHome's top bar)
     if (s_session) {
+        s_leaving = true;
         AaSendBye(s_aa);
         SetTimer(s_addon.self, TIMER_BYE, kByeMs, NULL);
         Log(L"AA: выход из Android Auto - сеанс закрывается, кабель освободится");
@@ -770,6 +773,7 @@ static void AaScreen(bool on)
     }
     bool front = IsWindowVisible(s_own) != FALSE;
     KillTimer(s_addon.self, TIMER_BYE);
+    s_leaving = false;
     HideVideo();
     SplashStop();
     SoundOff();
@@ -827,12 +831,18 @@ static void PaintIdle(HDC dc)
 
 // A window over ours while the video shows (sheet 37, the user: VestaHome's bottom bar at times behind Android Auto's
 // icons - who covers us, and when): the first visible one above in the z-order, logged as it changes
-static void OverUs()
+static HWND Above()   // the first visible window over ours in the z-order, NULL - ours on top
 {
-    static HWND s_was;
     HWND w = s_own;
     while ((w = GetWindow(w, GW_HWNDPREV)) != NULL && !IsWindowVisible(w))
         ;
+    return w;
+}
+
+static void OverUs()
+{
+    static HWND s_was;
+    HWND w = Above();
     if (w == s_was)
         return;
     s_was = w;
@@ -983,8 +993,12 @@ static void KeepFront()
 {
     if (!s_aaLive || !IsWindowVisible(s_own))
         return;
+    // another program in front - or only over ours (sheet 42, 2026-11-19: OSMapsCE, started before, lay over Android
+    // Auto while ours stayed the foreground one - its map showed through the video's black, until a touch)
     HWND fg = GetForegroundWindow();
     if (fg == s_own || fg == s_video || !fg)
+        fg = Above();
+    if (!fg || fg == s_video)
         return;
     DWORD pid = WindowPid(fg);
     if (pid == GetCurrentProcessId() || pid == WindowPid(s_addon.vh) || pid == WindowPid(FindWindow(L"RadioCommWindow", NULL)))
