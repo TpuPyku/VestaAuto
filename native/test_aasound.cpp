@@ -50,6 +50,14 @@ int main()
     Check(PcmQueued(&o) == 0, "played out: nothing queued");
     Check(PcmPlay(&o, s_second, 3200) && PcmQueued(&o) == 1, "a played buffer used again");
     PcmClose(&o);
+
+    // the microphone: the unit's input 1 (sheet 19: 0 silent, 1 has sound), the mapper when there is no second one
+    Check(MicDevice(5) == 1 && MicDevice(2) == 1, "several inputs: device 1");
+    Check(MicDevice(1) == WAVE_MAPPER && MicDevice(0) == WAVE_MAPPER, "one input or none: the mapper");
+    static const short quiet[4] = { 0, 0, 0, 0 }, loud[4] = { 1000, -3000, 2000, -6000 };
+    Check(PcmLevel((const BYTE*)quiet, sizeof(quiet)) == 0, "silence: level 0");
+    Check(PcmLevel((const BYTE*)loud, sizeof(loud)) == 3000, "level: the mean of all the samples' sizes");
+    Check(PcmLevel((const BYTE*)loud, 3) == 1000 && PcmLevel(NULL, 0) == 0, "an odd byte left out; nothing: 0");
     printf("test_aasound: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

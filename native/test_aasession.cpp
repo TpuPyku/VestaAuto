@@ -492,14 +492,22 @@ static void TestConfigEdge()   // a codec's set of exactly 512 bytes is kept and
 
 // The car's sensors (2026-11-17, the user: "Android Auto по максимуму"): the location and the speed only after the
 // phone started them; the night as VestaHome's, at the start and on each change.
-static int Field(const Heard_* h, int field, int sub, int dflt)   // a sensor event's field's sub-field
+static __int64 Field(const Heard_* h, int field, int sub, int dflt)   // a sensor event's field's sub-field
 {
     int at = 0;
     PbField f;
     while (h && PbNext(h->b, h->bl, &at, &f))
         if (f.field == field && f.wire == 2)
-            return (int)PbGet(f.data, f.len, sub, dflt);
+            return (__int64)PbGet(f.data, f.len, sub, dflt);
     return dflt;
+}
+
+static int SaidTimes(const wchar_t* what)
+{
+    int n = 0;
+    for (const wchar_t* p = wcsstr(s_said, what); p; p = wcsstr(p + 1, what))
+        n++;
+    return n;
 }
 
 static void TestSensors()
@@ -524,16 +532,54 @@ static void TestSensors()
         n++;
     s_gone = false;          // (the made-up phone pulls its cable after each sensor event: put back,
     s_endWhenEmpty = true;   // and it only listens)
+    s_saidLen = 0;
+    s_said[0] = 0;
     AaSendLocation(&s_s, 53.2001, 50.15, 36, 270);
     h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n);
     Check(Field(h, AA_SENSOR_LOCATION, 2, 0) == 532001000 && Field(h, AA_SENSOR_LOCATION, 7, 0) == 270000000,
           "location started: the point and the course");
+    __int64 us = Field(h, AA_SENSOR_LOCATION, 1, 0);   // (sheet 41: the phone's proto needs it)
+    Check(us > 1700000000000000i64 && us < 4000000000000000i64, "location: its time, microseconds since 1970 (now)");
+    Check(Field(h, AA_SENSOR_LOCATION, 4, 0) == 10000, "location: accuracy 10 m");
+    AaSendLocation(&s_s, 53.2002, 50.15, 36, 270);   // (a second point: not logged again)
+    Check(SaidTimes(L"первая точка GPS") == 1, "the first point logged, once");
     h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n + 1);
     Check(Field(h, AA_SENSOR_SPEED, 1, 0) == 10000, "speed started: 36 km/h = 10 m/s");
     AaSetNight(&s_s, false);
-    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n + 2);
+    h = Got(AA_CH_SENSOR, AA_SENSOR_EVENT, n + 4);
     Check(h && Field(h, AA_SENSOR_NIGHT, 1, 9) == 0, "the night changed: told at once");
     s_endWhenEmpty = false;
+    AaClose(&s_s);
+}
+
+// The goodbye (the user 2026-11-19: AA's own exit ends the session - the cable is free for the phone's tethering)
+static void TestGoodbye()
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_logN = 0;
+    AaSendBye(&s_s);
+    const Heard_* h = Got(AA_CH_CONTROL, AA_SHUTDOWN_REQUEST);
+    Check(h && PbGet(h->b, h->bl, 1, 0) == 1, "our goodbye: the user's choice");
+    Check(!s_s.stop, "our goodbye: the session waits for the answer");
+    Send(AA_CH_CONTROL, AA_SHUTDOWN_RESPONSE, (const u8*)"", 0);
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    Check(s_s.stop && s_s.byeDone, "the phone answered the goodbye: the session stops, said done");
+    AaClose(&s_s);
+
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_logN = 0;
+    Send(AA_CH_CONTROL, AA_SHUTDOWN_REQUEST, (const u8*)"", 2);
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    Check(Got(AA_CH_CONTROL, AA_SHUTDOWN_RESPONSE) != NULL && s_s.stop && s_s.byeDone,
+          "the phone's goodbye: answered, the session stops");
     AaClose(&s_s);
 }
 
@@ -798,6 +844,7 @@ int main()
     TestConfigEdge();
     TestSensors();
     TestServices();
+    TestGoodbye();
     printf("test_aasession: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

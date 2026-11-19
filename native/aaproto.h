@@ -19,7 +19,7 @@ enum {   // the control channel's message ids
     AA_VERSION_REQUEST = 0x01, AA_VERSION_RESPONSE = 0x02, AA_SSL_HANDSHAKE = 0x03, AA_AUTH_COMPLETE = 0x04,
     AA_DISCOVERY_REQUEST = 0x05, AA_DISCOVERY_RESPONSE = 0x06, AA_OPEN_REQUEST = 0x07, AA_OPEN_RESPONSE = 0x08,
     AA_PING_REQUEST = 0x0B, AA_PING_RESPONSE = 0x0C, AA_NAV_FOCUS_REQUEST = 0x0D, AA_NAV_FOCUS_RESPONSE = 0x0E,
-    AA_SHUTDOWN_REQUEST = 0x0F, AA_VOICE_SESSION = 0x11, AA_AUDIO_FOCUS_REQUEST = 0x12, AA_AUDIO_FOCUS_RESPONSE = 0x13
+    AA_SHUTDOWN_REQUEST = 0x0F, AA_SHUTDOWN_RESPONSE = 0x10, AA_VOICE_SESSION = 0x11, AA_AUDIO_FOCUS_REQUEST = 0x12, AA_AUDIO_FOCUS_RESPONSE = 0x13
 };
 enum {   // the media channels' ids (sound, video, microphone), the sensors', the input's
     AA_MEDIA_TS = 0x0000, AA_MEDIA = 0x0001, AA_SETUP_REQUEST = 0x8000, AA_START = 0x8001, AA_STOP = 0x8002,
@@ -92,7 +92,9 @@ void AaDrivingStatus(AaBuf* b);
 void AaNight(AaBuf* b, bool on);
 // The car's location (aasdk / opencardev LocationData): degrees x 1e7, accuracy m x 1e3, speed m/s x 1e3, bearing
 // degrees x 1e6 (2026-11-17: VestaHome's GPS - the phone's navigation needs no phone GPS in the car).
-void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int bearingE6);
+// (timeUs: field 1, required by the phone - sheet 41, 2026-11-19: without it the marker stood still)
+void AaLocation(AaBuf* b, unsigned __int64 timeUs, int latE7, int lonE7, int accuracyE3, int speedE3,
+                int bearingE6);
 void AaSpeed(AaBuf* b, int speedE3);   // m/s x 1e3
 // The phone asks to pair: success, and whether the unit already is (then the phone only opens HFP).
 void AaBtPairResponse(AaBuf* b, bool alreadyPaired);
@@ -112,6 +114,8 @@ void AaAudioFocusResponse(AaBuf* b, int focusType);
 // The unit's audio focus told unasked: 1 gain, 2 transient, 3 loss (another source: the phone pauses its music).
 void AaAudioFocusState(AaBuf* b, int state);
 void AaNavFocusResponse(AaBuf* b);
+void AaShutdownRequest(AaBuf* b);    // goodbye (ByeByeRequest), reason 1 - the user's choice (AA's own exit)
+void AaShutdownResponse(AaBuf* b);   // the phone's goodbye answered
 void AaMicResponse(AaBuf* b);
 void AaBindingResponse(AaBuf* b);
 void AaTouch(AaBuf* b, int x, int y, int action, unsigned __int64 us);

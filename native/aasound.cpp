@@ -92,3 +92,20 @@ void PcmClose(PcmOut* o)
         CloseHandle(o->done);
     memset(o, 0, sizeof(*o));
 }
+
+UINT MicDevice(UINT devs)
+{
+    return devs > 1 ? 1 : WAVE_MAPPER;
+}
+
+int PcmLevel(const BYTE* pcm, int len)
+{
+    int n = len / 2;
+    if (n <= 0)
+        return 0;
+    const short* s = (const short*)pcm;
+    __int64 sum = 0;
+    for (int i = 0; i < n; i++)
+        sum += s[i] < 0 ? -s[i] : s[i];
+    return (int)(sum / n);
+}

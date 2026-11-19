@@ -27,4 +27,10 @@ int  PcmQueued(const PcmOut* o);   // pieces not played yet
 // Stopped at once, all freed (a closed one - nothing).
 void PcmClose(PcmOut* o);
 
+// The microphone's waveIn device out of `devs` inputs: 1 (sheet 19, 2026-11-03: the unit's 0 is silent, 1 has sound;
+// sheet 41: the mapper took 0 and the assistant heard nothing), WAVE_MAPPER when there is no second one.
+UINT MicDevice(UINT devs);
+// 16-bit PCM's level: the mean size of its samples (0 silence, 32767 the loudest); an odd last byte left out.
+int  PcmLevel(const BYTE* pcm, int len);
+
 #endif

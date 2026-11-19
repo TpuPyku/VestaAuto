@@ -144,12 +144,16 @@ static void TestMessages()
     Check(Is(s_b, "8003 6a02 0800"), "driving status: unrestricted");
     AaNight(Fresh(), true);
     Check(Is(s_b, "8003 5202 0801"), "night");
-    AaLocation(Fresh(), 532001000, 501500000, 10000, 10000, 270000000);   // Samara, 36 km/h, west; 10 m
-    Check(Is(s_b, "8003 0a1810e8e1d6fd0118e09091ef0120904e30904e3880bfdf8001"),
-          "location: degrees e7, accuracy and speed e3 (m, m/s), bearing e6");
-    AaLocation(Fresh(), -339000000, -584000000, 10000, 0, 0);
-    Check(Is(s_b, "8003 0a1d10c08aaddefeffffffff011880bcc3e9fdffffffff0120904e30003800"),
+    // (field 1, its time in microseconds - required by the phone's proto, sheet 41: the marker stood still without it)
+    AaLocation(Fresh(), 1, 532001000, 501500000, 10000, 10000, 270000000);   // Samara, 36 km/h, west; 10 m
+    Check(Is(s_b, "8003 0a1a080110e8e1d6fd0118e09091ef0120904e30904e3880bfdf8001"),
+          "location: its time, degrees e7, accuracy and speed e3 (m, m/s), bearing e6");
+    AaLocation(Fresh(), 1, -339000000, -584000000, 10000, 0, 0);
+    Check(Is(s_b, "8003 0a1f080110c08aaddefeffffffff011880bcc3e9fdffffffff0120904e30003800"),
           "location south and west: negative as int32 (ten bytes)");
+    AaLocation(Fresh(), 1700000000000000ULL, 0, 0, 0, 0, 0);
+    Check(Is(s_b, "8003 0a13088080f9c0c1c4820310001800200030003800"),
+          "location: a real time in microseconds (64 bits)");
     AaSpeed(Fresh(), 10000);
     Check(Is(s_b, "8003 1a0308904e"), "speed: m/s e3");
     AaBtPairResponse(Fresh(), true);
@@ -189,6 +193,10 @@ static void TestMessages()
     Check(Is(s_b, "0013 0803"), "audio focus told: loss");
     AaNavFocusResponse(Fresh());
     Check(Is(s_b, "000e 0802"), "navigation focus");
+    AaShutdownRequest(Fresh());   // (the user 2026-11-19: AA's exit ends the session - the phone told goodbye)
+    Check(Is(s_b, "000f 0801"), "goodbye: the user's choice");
+    AaShutdownResponse(Fresh());
+    Check(Is(s_b, "0010"), "the phone's goodbye answered");
     AaMicResponse(Fresh());
     Check(Is(s_b, "8006 0800 1000"), "microphone open");
     AaBindingResponse(Fresh());

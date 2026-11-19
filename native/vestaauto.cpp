@@ -17,7 +17,8 @@
 #include "vlicense.h"
 
 static const wchar_t* kVer = L"1.4";
-enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, kFindMs = 3000, kStatsMs = 2000 };
+enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
+       kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
@@ -349,6 +350,8 @@ static WAVEHDR  s_micHdr[kMicBufs];
 static char     s_micMem[kMicBufs][kMicBytes];
 static HANDLE   s_micEv, s_micThread;
 static volatile bool s_micOn;
+static UINT     s_micDev;      // the device opened (aasound.h MicDevice)
+static bool     s_micHeard;    // the first frame's level logged
 
 static void OnMic(void*, bool open)   // the session's thread
 {
@@ -363,6 +366,10 @@ static DWORD WINAPI MicThread(LPVOID)
             WAVEHDR& h = s_micHdr[i];
             if (!(h.dwFlags & WHDR_DONE))
                 continue;
+            if (h.dwBytesRecorded && !s_micHeard) {   // (sheet 41: the phone got silence - what the input gives)
+                s_micHeard = true;
+                Log(L"AA: микрофон: первый кадр, уровень %d", PcmLevel((const BYTE*)h.lpData, (int)h.dwBytesRecorded));
+            }
             if (h.dwBytesRecorded && s_session)
                 AaSendMic(s_aa, (const u8*)h.lpData, (int)h.dwBytesRecorded, (unsigned __int64)GetTickCount() * 1000);
             h.dwFlags &= ~WHDR_DONE;
@@ -407,7 +414,12 @@ static void MicStart()
     wf.nAvgBytesPerSec = 32000;
     if (!s_micEv)
         s_micEv = CreateEvent(NULL, FALSE, FALSE, NULL);
-    MMRESULT r = devs ? waveInOpen(&s_micIn, WAVE_MAPPER, &wf, (DWORD_PTR)s_micEv, 0, CALLBACK_EVENT) : MMSYSERR_NODRIVER;
+    s_micDev = MicDevice(devs);
+    MMRESULT r = devs ? waveInOpen(&s_micIn, s_micDev, &wf, (DWORD_PTR)s_micEv, 0, CALLBACK_EVENT) : MMSYSERR_NODRIVER;
+    if (r != MMSYSERR_NOERROR && s_micDev != WAVE_MAPPER) {   // device 1 refused the format: the system's choice
+        s_micDev = WAVE_MAPPER;
+        r = waveInOpen(&s_micIn, WAVE_MAPPER, &wf, (DWORD_PTR)s_micEv, 0, CALLBACK_EVENT);
+    }
     if (r != MMSYSERR_NOERROR) {
         s_micIn = NULL;
         Log(L"AA: микрофон ГУ не открылся (устройств записи %u, ошибка %u) - помощник не слышит", devs, (unsigned)r);
@@ -421,9 +433,13 @@ static void MicStart()
         waveInAddBuffer(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
     }
     s_micOn = true;
+    s_micHeard = false;
     s_micThread = CreateThread(NULL, 0, MicThread, NULL, 0, NULL);
     waveInStart(s_micIn);
-    Log(L"AA: микрофон ГУ открыт (устройств записи %u): 16 кГц моно - телефону", devs);
+    if (s_micDev == WAVE_MAPPER)
+        Log(L"AA: микрофон ГУ открыт (устройств записи %u, по выбору системы): 16 кГц моно - телефону", devs);
+    else
+        Log(L"AA: микрофон ГУ открыт (устройство %u из %u): 16 кГц моно - телефону", s_micDev, devs);
 }
 
 static void SoundTell(int ch, bool on)   // the UI's thread
@@ -456,8 +472,20 @@ static void OnNative(void*)
     PostMessage(s_addon.self, WM_AA, 2, 0);   // (the UI's thread)
 }
 
+static void NavOff();
+
+// AA's own exit (the phone gives its screen to the car): the session ends (the user 2026-11-19, sheet 41: it only
+// hid, the cable stayed Android Auto's and the phone's USB tethering could not start until VestaAuto was killed) -
+// the phone told goodbye, the session stops on its answer or after kByeMs; the cable is freed when it ends
+// (AaScreen), VestaHome's Android Auto icon starts it again.
 static void AaToCar()
 {
+    NavOff();   // (the turn left in VestaHome's top bar)
+    if (s_session) {
+        AaSendBye(s_aa);
+        SetTimer(s_addon.self, TIMER_BYE, kByeMs, NULL);
+        Log(L"AA: выход из Android Auto - сеанс закрывается, кабель освободится");
+    }
     if (!IsWindowVisible(s_own))
         return;
     HideVideo();
@@ -700,7 +728,8 @@ static void Session(HANDLE h)
     }
     free(cert);
     free(key);
-    WaitGone(h);
+    if (!s_aa->byeDone)   // (said goodbye: the phone leaves the accessory mode itself - not waited for)
+        WaitGone(h);
 }
 
 static DWORD WINAPI AaThread(void*)
@@ -732,11 +761,15 @@ static void AaScreen(bool on)
         return;
     }
     bool front = IsWindowVisible(s_own) != FALSE;
+    KillTimer(s_addon.self, TIMER_BYE);
     HideVideo();
     SplashStop();
     SoundOff();
+    NavOff();
     s_session = false;
     VhapSend(s_addon.vh, s_addon.self, L"navi\ton=0");
+    if (!front)   // our screen not open: the cable the phone's again (its tethering), the icon takes it back
+        HoldCable(false);
     wcscpy(s_line, L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
     InvalidateRect(s_own, NULL, FALSE);
     if (front) {
@@ -967,6 +1000,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         Stats();
     if (msg == WM_TIMER && wp == TIMER_FRONT)
         KeepFront();
+    if (msg == WM_TIMER && wp == TIMER_BYE) {   // no answer to the goodbye: the session stopped anyway
+        KillTimer(hwnd, TIMER_BYE);
+        if (s_session) {
+            s_aa->byeDone = s_aa->stop = true;
+            Log(L"AA: телефон не ответил на прощание - сеанс закрыт");
+        }
+    }
     if (msg == WM_AAMIC) {
         if (wp)
             MicStart();

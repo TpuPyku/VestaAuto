@@ -197,9 +197,17 @@ static void Control(AaSession* s, int id, const u8* body, int len)
         if (s->info)
             s->info(s->infoCtx, in);
         return;
+    } else if (id == AA_SHUTDOWN_REQUEST) {   // the phone's goodbye: answered, the session over
+        AaShutdownResponse(&r.b);
+        Send(s, AA_CH_CONTROL, r.b);
+        s->byeDone = s->stop = true;
+        s->log(L"AA: телефон попрощался - сеанс закончен");
+        return;
+    } else if (id == AA_SHUTDOWN_RESPONSE) {   // ours answered
+        s->byeDone = s->stop = true;
+        s->log(L"AA: телефон ответил на прощание - сеанс закончен");
+        return;
     } else {
-        if (id == AA_SHUTDOWN_REQUEST)
-            s->stop = true;
         s->log(L"AA: управление: сообщение %04X", id);
         return;
     }
@@ -280,6 +288,7 @@ static bool Sensor(AaSession* s, int id, const u8* body, int len)
     int kind = (int)PbGet(body, len, 1, 0);
     if (kind >= 0 && kind < 24)
         s->sensorOn[kind] = true;
+    s->log(L"AA: телефон включил датчик %d", kind);   // (sheet 41: the GPS marker stood still - asked for at all?)
     if (kind == AA_SENSOR_DRIVING)
         AaDrivingStatus(&e.b);
     else if (kind == AA_SENSOR_NIGHT)
@@ -537,12 +546,28 @@ void AaSendFocus(AaSession* s, bool on)
     Send(s, AA_CH_VIDEO, r.b);
 }
 
+void AaSendBye(AaSession* s)
+{
+    Reply r;
+    AaShutdownRequest(&r.b);
+    Send(s, AA_CH_CONTROL, r.b);
+}
+
 void AaSendLocation(AaSession* s, double lat, double lon, int kmh, int course)
 {
     int speedE3 = kmh * 10000 / 36;   // km/h -> m/s x 1e3
     if (s->sensorOn[AA_SENSOR_LOCATION]) {
         Reply r;
-        AaLocation(&r.b, (int)(lat * 1e7), (int)(lon * 1e7), 10000, speedE3, course * 1000000);
+        SYSTEMTIME st;   // its time: microseconds since 1970 (UTC)
+        FILETIME ft;
+        GetSystemTime(&st);
+        SystemTimeToFileTime(&st, &ft);
+        unsigned __int64 t = ((unsigned __int64)ft.dwHighDateTime << 32 | ft.dwLowDateTime) / 10 - 11644473600000000ui64;
+        AaLocation(&r.b, t, (int)(lat * 1e7), (int)(lon * 1e7), 10000, speedE3, course * 1000000);
+        if (!s->locationTold) {   // (sheet 41: whether the phone ever got one)
+            s->locationTold = true;
+            s->log(L"AA: первая точка GPS - телефону");
+        }
         Send(s, AA_CH_SENSOR, r.b);
     }
     if (s->sensorOn[AA_SENSOR_SPEED]) {
@@ -569,6 +594,7 @@ void AaSetNight(AaSession* s, bool on)
     Reply r;
     AaNight(&r.b, on);
     Send(s, AA_CH_SENSOR, r.b);
+    s->log(on ? L"AA: ночь - телефону" : L"AA: день - телефону");   // (sheet 41: AA fell after the theme changed?)
 }
 
 void AaSendAudioLoss(AaSession* s)

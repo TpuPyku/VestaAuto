@@ -395,10 +395,11 @@ static void PbInt(AaBuf* b, int field, int v)   // an int32: negative as ten byt
     PbUint(b, field, (unsigned __int64)(__int64)v);
 }
 
-void AaLocation(AaBuf* b, int latE7, int lonE7, int accuracyE3, int speedE3, int bearingE6)
+void AaLocation(AaBuf* b, unsigned __int64 timeUs, int latE7, int lonE7, int accuracyE3, int speedE3, int bearingE6)
 {
     AaMessage(b, AA_SENSOR_EVENT);
     int m = PbBegin(b, AA_SENSOR_LOCATION);
+    PbUint(b, 1, timeUs);
     PbInt(b, 2, latE7);
     PbInt(b, 3, lonE7);
     PbInt(b, 4, accuracyE3);
@@ -488,6 +489,17 @@ void AaNavFocusResponse(AaBuf* b)
 {
     AaMessage(b, AA_NAV_FOCUS_RESPONSE);
     PbUint(b, 1, 2);
+}
+
+void AaShutdownRequest(AaBuf* b)
+{
+    AaMessage(b, AA_SHUTDOWN_REQUEST);
+    PbUint(b, 1, 1);
+}
+
+void AaShutdownResponse(AaBuf* b)
+{
+    AaMessage(b, AA_SHUTDOWN_RESPONSE);
 }
 
 void AaMicResponse(AaBuf* b)

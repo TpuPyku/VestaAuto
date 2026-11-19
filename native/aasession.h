@@ -74,6 +74,7 @@ struct AaSession {
     int              videoSession, audioSession[AA_CHANNELS], frames;
     int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
+    volatile bool    byeDone;        // the goodbye done (ours answered, or the phone's): the session ended on purpose
     void           (*mic)(void* ctx, bool open);   // set after AaOpen: the phone opens / closes the microphone (the
     void*            micCtx;                       // assistant listens); on the session's thread; NULL - only answered
     AaInfoFn         info;           // set after AaOpen; NULL - only logged
@@ -81,6 +82,7 @@ struct AaSession {
     char             btAddr[24];     // set after AaOpen: the unit's Bluetooth address ("" - no Bluetooth service)
     char             btPhone[24];    // the phone connected to the unit over Bluetooth (its pairing: "already paired")
     bool             sensorOn[24];   // the sensors the phone started (by type)
+    bool             locationTold;   // the first GPS point sent (logged once)
     volatile bool    night;          // VestaHome's night (AaSetNight), told when the phone starts the sensor
 };
 
@@ -97,6 +99,9 @@ void AaSendKey(AaSession* s, int keycode);   // a wheel key: pressed, then relea
 // The video's focus (2026-11-15, the user: back to VestaHome without the cable out): away - the phone may stop sending;
 // back - it starts again with its codec's set and a key frame. From any thread.
 void AaSendFocus(AaSession* s, bool on);
+// Goodbye (the user 2026-11-19: AA's own exit ends the session, the cable freed): the phone told, the session stops
+// on its answer (AaRun returns, byeDone). From any thread; the caller sets stop itself if no answer comes.
+void AaSendBye(AaSession* s);
 // The video shown anew (the decoder started again): the codec's set, kept, goes before the next frame (HU 18.11: the
 // set had gone with a frame shown nowhere - a black screen, the sound on). From any thread.
 void AaVideoAgain(AaSession* s);
