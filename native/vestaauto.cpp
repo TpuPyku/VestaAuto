@@ -16,7 +16,7 @@
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.5";
+static const wchar_t* kVer = L"1.6";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -109,9 +109,12 @@ static bool SplashStart();
 static volatile UINT           s_uiMsg;
 static const wchar_t* volatile s_uiStep = L"";
 
-static void ShowVideo()   // the session's video on our screen; the phone told to send (a key frame first)
+// The session's video on our screen; the phone told to send (a key frame first). While the splash is up (shown
+// again by VestaHome's icon: tester 2026-11-19 - the video started under the question, its key frame never came -
+// a black screen) the splash stays.
+static void ShowVideo()
 {
-    if (s_aaLive || !s_session || SplashStart())
+    if (s_aaLive || !s_session || s_splash != SPLASH_NONE || SplashStart())
         return;
     wchar_t why[120] = L"";
     s_uiStep = L"ShowVideo: FeedStart";
@@ -121,8 +124,13 @@ static void ShowVideo()   // the session's video on our screen; the phone told t
     if (!s_aaLive)
         Log(L"AA: видео не запустилось: %s", why);
     ShowWindow(s_video, SW_SHOW);
-    if (s_refocus)   // (the first time the session's own set-up gives the focus)
+    // a key frame: the focus taken and given again - "given" alone, the phone holding it still (its frames went
+    // nowhere under the splash), sends none; the first time the session's own set-up gives the focus
+    if (s_refocus || s_aa->frames > 0) {
+        AaSendFocus(s_aa, false);
         AaSendFocus(s_aa, true);
+        Log(L"AA: экран показан - телефону: ключевой кадр");
+    }
     s_refocus = true;
 }
 
@@ -183,12 +191,7 @@ static void SplashEnd(bool go)   // OK / its time out: the phone's screen; Cance
         VhapSend(s_addon.vh, s_addon.self, L"back");
         return;
     }
-    bool sent = s_aa->frames > 0;   // (its frames went nowhere meanwhile: the phone asked again - a key frame first)
-    ShowVideo();
-    if (sent) {
-        AaSendFocus(s_aa, false);
-        AaSendFocus(s_aa, true);
-    }
+    ShowVideo();   // (its frames went nowhere meanwhile: ShowVideo asks for a key frame)
 }
 
 static void Receive(const wchar_t* cmd)
@@ -991,8 +994,8 @@ static DWORD WindowPid(HWND h)
 
 static void KeepFront()
 {
-    if (!s_aaLive || !IsWindowVisible(s_own))
-        return;
+    if ((!s_aaLive && s_splash == SPLASH_NONE) || !IsWindowVisible(s_own))
+        return;   // (the splash kept in front too: tester 2026-11-19 - OSMapsCE lay over its question)
     // another program in front - or only over ours (sheet 42, 2026-11-19: OSMapsCE, started before, lay over Android
     // Auto while ours stayed the foreground one - its map showed through the video's black, until a touch)
     HWND fg = GetForegroundWindow();
