@@ -431,12 +431,14 @@ static void TestRefused()
 {
     Phone(0xFFFF);
     Check(Open() && !AaConnect(&s_s, "seed", 4) && !s_tlsUp, "the phone refuses the version - no TLS");
+    Check(!s_s.silent, "refused: it answered (not silent) - its old session waited out");
     AaClose(&s_s);
     Phone(0);
     s_gone = true;
     AaLink link = { NULL, PhoneRead, PhoneWrite };
     Check(AaOpen(&s_s, link, OnVideo, NULL, Quiet, s_cert, s_certLen, s_key, s_keyLen), "open again");
     Check(!AaConnect(&s_s, "seed", 4), "the phone gone before its answer - false");
+    Check(s_s.silent, "no answer to the version: silent - tried again, not waited out (sheet 41)");
     AaClose(&s_s);
     Check(!AaOpen(&s_s, link, OnVideo, NULL, Quiet, "junk", 4, s_key, s_keyLen), "open: no certificate - false");
 }

@@ -700,6 +700,7 @@ static void WaitGone(HANDLE h)   // a session refused: the phone keeps its old o
 
 static void Session(HANDLE h)
 {
+    s_aa->byeDone = s_aa->silent = false;   // (no certificate: AaOpen, which clears them, is not called)
     int cl = 0, kl = 0;
     char* cert = ReadPem(L"hu_cert.pem", &cl);
     char* key = ReadPem(L"hu_key.pem", &kl);
@@ -728,7 +729,12 @@ static void Session(HANDLE h)
     }
     free(cert);
     free(key);
-    if (!s_aa->byeDone)   // (said goodbye: the phone leaves the accessory mode itself - not waited for)
+    // said goodbye: the phone leaves the accessory mode itself; no answer to the version (sheet 41: the phone switched
+    // the moment it came, then 2 min waiting for the cable out) - tried again in a second; refused - its old session
+    // is waited out (the cable out)
+    if (s_aa->silent)
+        Log(L"AA: попробую снова через 1 с");
+    else if (!s_aa->byeDone)
         WaitGone(h);
 }
 
@@ -744,6 +750,8 @@ static DWORD WINAPI AaThread(void*)
         Log(L"AA: телефон подключён как Android Auto (AOA1:)");
         Session(h);
         CloseHandle(h);
+        if (s_aa->silent)   // (the phone given a moment before the next try)
+            Sleep(1000);
     }
 }
 

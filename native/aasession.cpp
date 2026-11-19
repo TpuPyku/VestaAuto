@@ -112,6 +112,7 @@ static bool Version(AaSession* s)
     int used, major, minor, status;
     if (!SendPlain(s, m) || (used = ReadFrame(s, &f, kConnectWaits)) <= 0 || !AaVersionResponse(f.payload, f.len, &major, &minor, &status)) {
         s->log(L"AA: телефон не ответил на версию");
+        s->silent = true;
         return false;
     }
     Consume(s, used);

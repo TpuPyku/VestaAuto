@@ -74,7 +74,8 @@ struct AaSession {
     int              videoSession, audioSession[AA_CHANNELS], frames;
     int              writeFailed;   // writes to the phone that failed (the first logged)
     volatile bool    stop;
-    volatile bool    byeDone;        // the goodbye done (ours answered, or the phone's): the session ended on purpose
+    volatile bool    byeDone;
+    bool             silent;         // no answer to the version (switched too early?): try again, not waited out        // the goodbye done (ours answered, or the phone's): the session ended on purpose
     void           (*mic)(void* ctx, bool open);   // set after AaOpen: the phone opens / closes the microphone (the
     void*            micCtx;                       // assistant listens); on the session's thread; NULL - only answered
     AaInfoFn         info;           // set after AaOpen; NULL - only logged
