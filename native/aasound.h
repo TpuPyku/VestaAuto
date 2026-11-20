@@ -33,4 +33,8 @@ UINT MicDevice(UINT devs);
 // 16-bit PCM's level: the mean size of its samples (0 silence, 32767 the loudest); an odd last byte left out.
 int  PcmLevel(const BYTE* pcm, int len);
 
+// A WAV file's header for 16-bit PCM of dataBytes (the microphone's record, VestaLogs\AAmic.wav: what went to the phone).
+enum { kWavHeader = 44 };
+void WavHeader(BYTE* out, int rate, int channels, DWORD dataBytes);
+
 #endif

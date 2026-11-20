@@ -16,7 +16,7 @@
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.6";
+static const wchar_t* kVer = L"1.7";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -349,7 +349,8 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
 // The microphone (2026-11-17, the user: "доделывай голосового помощника"): while the phone keeps it open (its
 // assistant listens) the unit's waveIn, 16 kHz mono 16-bit (Google's guide: frames of 2048 samples, no noise
 // reduction, no AGC - the system's plain input), goes to the phone. No input device: logged, the assistant stays deaf.
-enum { WM_AAMIC = WM_APP + 4, kMicBufs = 4, kMicBytes = 4096 };
+// 8 buffers of 128 ms: a second of room while the session's thread holds the cable.
+enum { WM_AAMIC = WM_APP + 4, kMicBufs = 8, kMicBytes = 4096, kMicRecMax = 60 * 32000 };
 static HWAVEIN  s_micIn;
 static WAVEHDR  s_micHdr[kMicBufs];
 static char     s_micMem[kMicBufs][kMicBytes];
@@ -357,29 +358,77 @@ static HANDLE   s_micEv, s_micThread;
 static volatile bool s_micOn;
 static UINT     s_micDev;      // the device opened (aasound.h MicDevice)
 static bool     s_micHeard;    // the first frame's level logged
+static int      s_micNext;     // the buffer waveIn fills first: they come back in the order they were added
+static int      s_micLow, s_micHigh, s_micFrames;   // the frames' levels this time (the log at the close)
+// The record of what went to the phone (2026-11-20, the user's log: the assistant listened 44 s and heard nothing):
+// VestaLogs\AAmic.wav, only with "Журналы" on, the last time the microphone opened, up to a minute.
+static HANDLE   s_micRec = INVALID_HANDLE_VALUE;
+static DWORD    s_micRecBytes;
 
 static void OnMic(void*, bool open)   // the session's thread
 {
     PostMessage(s_addon.self, WM_AAMIC, open ? 1 : 0, 0);
 }
 
+static void MicRecOpen()
+{
+    wchar_t dir[MAX_PATH], path[MAX_PATH];
+    if (GetFileAttributes(L"\\SDMMC\\VestaLogs.on") == 0xFFFFFFFF || !LogDir(dir, NULL))
+        return;
+    _snwprintf(path, MAX_PATH, L"%sAAmic.wav", dir);
+    s_micRec = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    BYTE w[kWavHeader];
+    DWORD n;
+    WavHeader(w, 16000, 1, 0);
+    if (s_micRec != INVALID_HANDLE_VALUE)
+        WriteFile(s_micRec, w, kWavHeader, &n, NULL);
+    s_micRecBytes = 0;
+}
+
+static void MicRecClose()   // the header's sizes written
+{
+    if (s_micRec == INVALID_HANDLE_VALUE)
+        return;
+    BYTE w[kWavHeader];
+    DWORD n;
+    WavHeader(w, 16000, 1, s_micRecBytes);
+    SetFilePointer(s_micRec, 0, NULL, FILE_BEGIN);
+    WriteFile(s_micRec, w, kWavHeader, &n, NULL);
+    CloseHandle(s_micRec);
+    s_micRec = INVALID_HANDLE_VALUE;
+    Log(L"AA: микрофон записан в AAmic.wav: %u с", (unsigned)(s_micRecBytes / 32000));
+}
+
+static void MicFrame(const BYTE* pcm, int len)   // the microphone's thread
+{
+    int level = PcmLevel(pcm, len);
+    if (!s_micHeard) {   // (sheet 41: the phone got silence - what the input gives)
+        s_micHeard = true;
+        Log(L"AA: микрофон: первый кадр, уровень %d", level);
+    }
+    s_micLow = s_micFrames && s_micLow < level ? s_micLow : level;
+    s_micHigh = s_micHigh > level ? s_micHigh : level;
+    s_micFrames++;
+    DWORD n;
+    if (s_micRec != INVALID_HANDLE_VALUE && s_micRecBytes < kMicRecMax && WriteFile(s_micRec, pcm, len, &n, NULL))
+        s_micRecBytes += n;
+    if (s_session)
+        AaSendMic(s_aa, (const u8*)pcm, len, (unsigned __int64)GetTickCount() * 1000);
+}
+
 static DWORD WINAPI MicThread(LPVOID)
 {
     while (s_micOn) {
         WaitForSingleObject(s_micEv, 500);
-        for (int i = 0; i < kMicBufs && s_micOn; i++) {
-            WAVEHDR& h = s_micHdr[i];
-            if (!(h.dwFlags & WHDR_DONE))
-                continue;
-            if (h.dwBytesRecorded && !s_micHeard) {   // (sheet 41: the phone got silence - what the input gives)
-                s_micHeard = true;
-                Log(L"AA: микрофон: первый кадр, уровень %d", PcmLevel((const BYTE*)h.lpData, (int)h.dwBytesRecorded));
-            }
-            if (h.dwBytesRecorded && s_session)
-                AaSendMic(s_aa, (const u8*)h.lpData, (int)h.dwBytesRecorded, (unsigned __int64)GetTickCount() * 1000);
+        // in their order (it was 0..3 each time: two done at once could go to the phone swapped)
+        while (s_micOn && (s_micHdr[s_micNext].dwFlags & WHDR_DONE)) {
+            WAVEHDR& h = s_micHdr[s_micNext];
+            if (h.dwBytesRecorded)
+                MicFrame((const BYTE*)h.lpData, (int)h.dwBytesRecorded);
             h.dwFlags &= ~WHDR_DONE;
             h.dwBytesRecorded = 0;
             waveInAddBuffer(s_micIn, &h, sizeof(h));
+            s_micNext = (s_micNext + 1) % kMicBufs;
         }
     }
     return 0;
@@ -401,7 +450,8 @@ static void MicStop()
         waveInUnprepareHeader(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
     waveInClose(s_micIn);
     s_micIn = NULL;
-    Log(L"AA: микрофон ГУ закрыт");
+    MicRecClose();
+    Log(L"AA: микрофон ГУ закрыт: кадров %d, уровень от %d до %d", s_micFrames, s_micLow, s_micHigh);
 }
 
 static void MicStart()
@@ -409,6 +459,11 @@ static void MicStart()
     if (s_micIn)
         return;
     UINT devs = waveInGetNumDevs();
+    for (UINT d = 0; d < devs; d++) {   // which input is which (the log of 2026-11-20: 5 of them, names unknown)
+        WAVEINCAPS c;
+        if (waveInGetDevCaps(d, &c, sizeof(c)) == MMSYSERR_NOERROR)
+            Log(L"AA: устройство записи %u: «%s», форматы 0x%X, каналов %u", d, c.szPname, c.dwFormats, c.wChannels);
+    }
     WAVEFORMATEX wf;
     memset(&wf, 0, sizeof(wf));
     wf.wFormatTag = WAVE_FORMAT_PCM;
@@ -437,6 +492,9 @@ static void MicStart()
         waveInPrepareHeader(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
         waveInAddBuffer(s_micIn, &s_micHdr[i], sizeof(WAVEHDR));
     }
+    s_micNext = 0;
+    s_micFrames = s_micLow = s_micHigh = 0;
+    MicRecOpen();
     s_micOn = true;
     s_micHeard = false;
     s_micThread = CreateThread(NULL, 0, MicThread, NULL, 0, NULL);

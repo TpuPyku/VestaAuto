@@ -58,6 +58,17 @@ int main()
     Check(PcmLevel((const BYTE*)quiet, sizeof(quiet)) == 0, "silence: level 0");
     Check(PcmLevel((const BYTE*)loud, sizeof(loud)) == 3000, "level: the mean of all the samples' sizes");
     Check(PcmLevel((const BYTE*)loud, 3) == 1000 && PcmLevel(NULL, 0) == 0, "an odd byte left out; nothing: 0");
+
+    // the microphone's record (VestaLogs\AAmic.wav): a WAV header for 16-bit PCM
+    BYTE w[kWavHeader];
+    static const BYTE want[kWavHeader] = { 'R', 'I', 'F', 'F', 0x24, 0x10, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ',
+        16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0x3E, 0, 0, 0, 0x7D, 0, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a', 0, 0x10, 0, 0 };
+    WavHeader(w, 16000, 1, 4096);
+    Check(memcmp(w, want, kWavHeader) == 0, "WAV: 16 kHz mono, 4096 bytes - as a player reads it");
+    WavHeader(w, 48000, 2, 0x01020304);
+    Check(w[4] == 0x28 && w[5] == 0x03 && w[6] == 0x02 && w[7] == 0x01 && w[22] == 2 && w[24] == 0x80 && w[25] == 0xBB &&
+          w[28] == 0x00 && w[29] == 0xEE && w[30] == 0x02 && w[32] == 4 && w[40] == 4 && w[43] == 1,
+          "WAV: 48 kHz stereo, a big size - each field little-endian");
     printf("test_aasound: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

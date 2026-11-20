@@ -109,3 +109,25 @@ int PcmLevel(const BYTE* pcm, int len)
         sum += s[i] < 0 ? -s[i] : s[i];
     return (int)(sum / n);
 }
+
+static void Le(BYTE* p, DWORD v, int n)
+{
+    for (int i = 0; i < n; i++)
+        p[i] = (BYTE)(v >> (8 * i));
+}
+
+void WavHeader(BYTE* out, int rate, int channels, DWORD dataBytes)
+{
+    memcpy(out, "RIFF", 4);
+    Le(out + 4, 36 + dataBytes, 4);
+    memcpy(out + 8, "WAVEfmt ", 8);
+    Le(out + 16, 16, 4);
+    Le(out + 20, 1, 2);   // PCM
+    Le(out + 22, channels, 2);
+    Le(out + 24, rate, 4);
+    Le(out + 28, rate * channels * 2, 4);
+    Le(out + 32, channels * 2, 2);
+    Le(out + 34, 16, 2);
+    memcpy(out + 36, "data", 4);
+    Le(out + 40, dataBytes, 4);
+}
