@@ -239,6 +239,9 @@ static void Sensors(AaBuf* b)
         PbUint(b, 1, kinds[i]);
         PbEnd(b, k);
     }
+    // location_characterization: RAW_GPS_ONLY (256) - the location is the car's own GPS fix (the user 2026-11-21:
+    // the phone kept to its own GPS; without it the phone may not trust ours)
+    PbUint(b, 2, 256);
     PbEnd(b, s);
     PbEnd(b, d);
 }
