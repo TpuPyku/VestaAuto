@@ -16,7 +16,7 @@
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.7";
+static const wchar_t* kVer = L"1.8";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -517,6 +517,7 @@ static void SoundTell(int ch, bool on)   // the UI's thread
 static void SoundOff()   // the session over: the players closed, a prompt's radio back, the microphone off
 {
     MicStop();
+    VhapSend(s_addon.vh, s_addon.self, L"sound\ton=0");   // (no music of ours now: "Занято Android Auto" goes)
     int dropped = 0;
     for (int ch = 0; ch < AA_CHANNELS; ch++) {
         dropped += s_pcm[ch].dropped;
@@ -1062,7 +1063,7 @@ static void KeepFront()
     if (!fg || fg == s_video)
         return;
     DWORD pid = WindowPid(fg);
-    if (pid == GetCurrentProcessId() || pid == WindowPid(s_addon.vh) || pid == WindowPid(FindWindow(L"RadioCommWindow", NULL)))
+    if (pid == GetCurrentProcessId() || pid == WindowPid(s_addon.vh) || pid == WindowPid(FindWindow(NULL, L"RadioCommWindow")))
         return;
     static HWND s_told;
     if (fg != s_told) {
