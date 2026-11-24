@@ -181,6 +181,9 @@ static void VideoFrame()   // the codec's set, then a frame with its timestamp i
 struct Heard_ { int ch, id, bl; u8 b[64]; };
 static Heard_ s_log[64];
 static int s_logN;
+static bool s_answerPings = true;   // the phone answers the unit's pings (false: it hung, HU 24.11)
+static int  s_unitPings;            // the unit's pings it got
+static bool s_stays;                // the script's end: the phone stays connected (not the cable out)
 static int s_emptyFrames;   // frames of the unit's with nothing in them (a message unanswered)
 static bool s_endWhenEmpty;   // TestRest: the phone only listens; its bytes read, the session ends
 
@@ -219,6 +222,10 @@ static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted mess
         s_focused = true;
         Send(AA_CH_VIDEO, AA_START, (const u8*)"\x08\x05\x10\x00", 4);
         VideoFrame();
+    } else if (ch == AA_CH_CONTROL && id == AA_PING_REQUEST) {
+        s_unitPings++;
+        if (s_answerPings)
+            Send(AA_CH_CONTROL, AA_PING_RESPONSE, body, bl);
     } else if (ch == AA_CH_CONTROL && id == AA_PING_RESPONSE) {
         s_pings++;
         s_pingBackLen = bl;
@@ -237,7 +244,7 @@ static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted mess
         while (PbNext(body, bl, &at, &f))
             if (f.wire == 2)
                 s_drivingKind = f.field;
-        s_gone = true;   // (the script's end: the cable out)
+        s_gone = !s_stays;   // (the script's end: the cable out - or it stays, quiet)
     } else if (ch == AA_CH_INPUT && id == AA_INPUT_EVENT) {
         s_touches++;
         int at = 0;
@@ -830,6 +837,68 @@ static void TestRest()
     AaClose(&s_s);
 }
 
+// The watch (HU 24.11: the phone stopped reading, the touches and the sound stood, a black screen until the unit
+// was restarted): the rule, then a session with a made-up clock - a second each look at it
+static void TestWatchRule()
+{
+    Check(AaWatch(1000, 1000, 1000, false) == AA_WATCH_OK, "watch: the phone just heard - nothing");
+    Check(AaWatch(1000 + AA_PING_MS - 1, 1000, 1000, false) == AA_WATCH_OK, "watch: quiet under the ping's time - nothing");
+    Check(AaWatch(1000 + AA_PING_MS, 1000, 1000, false) == AA_WATCH_PING, "watch: quiet for the ping's time - a ping");
+    Check(AaWatch(10000, 9000, 0, false) == AA_WATCH_OK, "watch: heard a second ago, no ping for long - nothing");
+    Check(AaWatch(1000 + AA_PING_MS + 1000, 1000, 1000 + AA_PING_MS, false) == AA_WATCH_OK,
+          "watch: pinged a second ago - waits");
+    Check(AaWatch(1000 + 2 * AA_PING_MS, 1000, 1000 + AA_PING_MS, false) == AA_WATCH_PING,
+          "watch: still quiet a ping's time after the last - another");
+    Check(AaWatch(1000 + AA_QUIET_MS - 1, 1000, 1000 + AA_QUIET_MS - 1, false) == AA_WATCH_OK,
+          "watch: just under the quiet's limit - not yet hung");
+    Check(AaWatch(1000 + AA_QUIET_MS, 1000, 1000 + AA_QUIET_MS - 1, false) == AA_WATCH_HUNG,
+          "watch: nothing from the phone for the quiet's limit - hung");
+    Check(AaWatch(1000, 1000, 1000, true) == AA_WATCH_HUNG, "watch: a write to the phone failed - hung at once");
+    Check(AaWatch(5, 0xFFFFFFFFul - 1000, 0xFFFFFFFFul - 1000, false) == AA_WATCH_OK,
+          "watch: the tick count wrapped - still a second of quiet");
+}
+
+static unsigned long s_now;
+static unsigned long Clock()
+{
+    return s_now += 1000;
+}
+
+static void Watched(bool answers, bool refuse)
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_s.tick = Clock;
+    s_now = 0;
+    s_answerPings = answers;
+    s_refuseWrites = refuse;   // (the phone stopped reading: the unit's first answer fails)
+    s_stays = true;
+    s_unitPings = s_emptyReads = 0;   // (the made-up phone is gone after 50 empty reads: 50 s here)
+    s_saidLen = 0, s_said[0] = 0;
+    AaRun(&s_s);
+    s_refuseWrites = s_stays = false;
+    s_answerPings = true;
+}
+
+static void TestWatch()
+{
+    Watched(false, false);
+    Check(s_unitPings >= 3 && s_s.hung && Said(L"не отвечает") && !Said(L"телефон отключён"),
+          "watch: a phone that hung - pinged, then the session closed as hung (not waited out), said so");
+    Check(s_emptyReads == AA_QUIET_MS / 1000, "watch: it looks each second with nothing (AOA1: gives 0 a second)");
+    unsigned long quiet = s_now;
+    AaClose(&s_s);
+    Watched(true, false);
+    Check(s_unitPings >= 3 && !s_s.hung && Said(L"телефон отключён"),
+          "watch: a quiet phone that answers the pings - not hung (the session ends only with the cable)");
+    AaClose(&s_s);
+    Watched(false, true);
+    Check(s_s.hung && Said(L"запись не идёт") && s_now < quiet,
+          "watch: the writes to the phone fail - hung at the first failed one, sooner than the quiet's limit");
+    AaClose(&s_s);
+}
+
 int main()
 {
     s_cert = ReadFile("..\\tools\\hu_cert.pem", &s_certLen);
@@ -847,6 +916,8 @@ int main()
     TestSensors();
     TestServices();
     TestGoodbye();
+    TestWatchRule();
+    TestWatch();
     printf("test_aasession: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

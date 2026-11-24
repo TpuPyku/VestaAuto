@@ -9,6 +9,11 @@ static const int kJoinCap[AA_CHANNELS] = { AA_JOIN_SMALL, AA_JOIN_SMALL, AA_JOIN
                                            AA_JOIN_SMALL };
 enum { kConnectWaits = 10, kHandshakeSteps = 30 };   // reads with nothing (AOA1: - 1 s each); TLS's turns
 
+static unsigned long Tick()   // (GetTickCount is WINAPI: not the clock's type)
+{
+    return GetTickCount();
+}
+
 bool AaOpen(AaSession* s, const AaLink& link, AaVideoFn video, void* videoCtx, AaLogFn log, const char* certPem,
             int certLen, const char* keyPem, int keyLen)
 {
@@ -17,6 +22,7 @@ bool AaOpen(AaSession* s, const AaLink& link, AaVideoFn video, void* videoCtx, A
     s->video = video;
     s->videoCtx = videoCtx;
     s->log = log;
+    s->tick = Tick;
     InitializeCriticalSection(&s->lock);
     s->lockOn = true;
     if (!AaTlsInit(&s->tls, certPem, certLen, keyPem, keyLen)) {
@@ -518,18 +524,49 @@ static bool Frame(AaSession* s, const AaFrame& f)
     return true;
 }
 
+int AaWatch(unsigned long now, unsigned long lastIn, unsigned long lastPing, bool writeFailed)
+{
+    if (writeFailed || now - lastIn >= AA_QUIET_MS)
+        return AA_WATCH_HUNG;
+    return now - lastIn >= AA_PING_MS && now - lastPing >= AA_PING_MS ? AA_WATCH_PING : AA_WATCH_OK;
+}
+
+static bool Watch(AaSession* s, unsigned long now)   // false: the phone hung (said in the log)
+{
+    int w = AaWatch(now, s->lastIn, s->lastPing, s->writeFailed != 0);
+    if (w == AA_WATCH_PING) {
+        s->lastPing = now;
+        Reply r;
+        AaPingRequest(&r.b, now);   // (ms: the phone only sends it back)
+        Send(s, AA_CH_CONTROL, r.b);
+    }
+    if (w != AA_WATCH_HUNG)
+        return true;
+    s->hung = true;
+    s->log(L"AA: телефон не отвечает (%s) - сеанс закрыт, кадров видео %d",
+           s->writeFailed ? L"запись не идёт" : L"молчит 20 с", s->frames);
+    return false;
+}
+
 void AaRun(AaSession* s)
 {
+    s->lastIn = s->lastPing = s->tick();
     while (!s->stop) {
         AaFrame f;
-        int used = ReadFrame(s, &f, 0x7FFFFFFF);
-        if (used <= 0) {
+        int used = ReadFrame(s, &f, 1);   // (a second with nothing: AOA1: gives 0 - the watch looks)
+        if (used < 0) {
             s->log(L"AA: телефон отключён, кадров видео %d", s->frames);
             return;
         }
-        bool ok = Frame(s, f);
-        Consume(s, used);
-        if (!ok)
+        unsigned long now = s->tick();
+        if (used) {
+            s->lastIn = now;
+            bool ok = Frame(s, f);
+            Consume(s, used);
+            if (!ok)
+                return;
+        }
+        if (!Watch(s, now))
             return;
     }
     s->log(L"AA: сеанс остановлен, кадров видео %d", s->frames);

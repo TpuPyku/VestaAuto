@@ -477,6 +477,12 @@ void AaPingResponse(AaBuf* b, const u8* request, int len)
     AaBytes(b, request, len);   // (the same timestamp field back)
 }
 
+void AaPingRequest(AaBuf* b, unsigned __int64 timestamp)
+{
+    AaMessage(b, AA_PING_REQUEST);
+    PbUint(b, 1, timestamp);
+}
+
 void AaAudioFocusState(AaBuf* b, int state)
 {
     AaMessage(b, AA_AUDIO_FOCUS_RESPONSE);

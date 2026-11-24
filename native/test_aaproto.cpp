@@ -183,6 +183,8 @@ static void TestMessages()
     static const u8 ping[] = { 0x08, 0x05 };
     AaPingResponse(Fresh(), ping, 2);
     Check(Is(s_b, "000c 0805"), "ping: the timestamp back");
+    AaPingRequest(Fresh(), 0x1234);
+    Check(Is(s_b, "000b 08b424"), "our ping: its timestamp (the phone answers with it)");
     AaAudioFocusResponse(Fresh(), 1);
     Check(Is(s_b, "0013 0801"), "audio focus: gain -> gain");
     AaAudioFocusResponse(Fresh(), 4);

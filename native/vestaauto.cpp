@@ -16,7 +16,7 @@
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.9";
+static const wchar_t* kVer = L"1.10";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -702,7 +702,8 @@ static void TakeInfo(const AaInfo& in)
         PlayingTell();
         break;
     case AA_INFO_PHONE:
-        Log(L"AA: звонки телефона: %d, первый - состояние %d, %s %s", in.b, in.a, a, b);
+        // (no number, no name: the testers send these logs - the user 25.11)
+        Log(L"AA: звонки телефона: %d, первый - состояние %d", in.b, in.a);
         break;
     case AA_INFO_VOICE:
         Log(L"AA: голосовой помощник %s", in.a == 1 ? L"слушает" : L"закончил");
@@ -844,7 +845,8 @@ static void AaScreen(bool on)
     VhapSend(s_addon.vh, s_addon.self, L"navi\ton=0");
     if (!front)   // our screen not open: the cable the phone's again (its tethering), the icon takes it back
         HoldCable(false);
-    wcscpy(s_line, L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
+    wcscpy(s_line, s_aa->hung ? L"Телефон не отвечает. Выньте кабель и вставьте снова — Android Auto вернётся"
+                              : L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
     InvalidateRect(s_own, NULL, FALSE);
     if (front) {
         ShowWindow(s_own, SW_HIDE);

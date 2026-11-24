@@ -110,6 +110,7 @@ int  AaTurnDegrees(int event, int side, int angle);
 // unit: 1 m, 2/3 km) or, without one, from the metres.
 void AaDistText(int meters, int displayE3, int unit, wchar_t* out, int cap);
 void AaPingResponse(AaBuf* b, const u8* request, int len);
+void AaPingRequest(AaBuf* b, unsigned __int64 timestamp);   // ours: the phone answers with the same timestamp
 void AaAudioFocusResponse(AaBuf* b, int focusType);
 // The unit's audio focus told unasked: 1 gain, 2 transient, 3 loss (another source: the phone pauses its music).
 void AaAudioFocusState(AaBuf* b, int state);
