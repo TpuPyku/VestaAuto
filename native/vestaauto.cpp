@@ -16,7 +16,7 @@
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
 
-static const wchar_t* kVer = L"1.11";
+static const wchar_t* kVer = L"1.12";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -172,7 +172,7 @@ static bool SplashStart()
         return false;
     s_splashShown = true;
     if (!s_unit[0])
-        SupportCheck();   // (the unit's ID - the MCU's machine ID - VestaHome keeps a few seconds after its start)
+        SupportCheck();   // (the unit's ID - the MCU's machine ID - in the MCU ring a few seconds after VestaHome's start)
     s_splash = SplashFor(s_support, s_speed);
     if (s_splash == SPLASH_NONE)
         return false;
