@@ -61,6 +61,7 @@ static u8  s_toUnit[400000];        // its bytes not read yet
 static int s_toUnitLen, s_toUnitAt, s_emptyReads;
 static int s_status;                // its version answer's status
 static int s_tlsWrong;              // TLS: 1 - a message of another id instead, 2 - silence
+static bool s_versionTwice;         // the version answered twice (a late answer to the try before, HU 25.11)
 static int s_drivingKind = -1;      // the driving event's sensor field
 static bool s_tlsUp, s_gone;
 static int s_versionAsks, s_ackSession, s_acks, s_touches, s_touchX, s_touchY, s_pings, s_sensorEvents;
@@ -282,6 +283,8 @@ static void Took(const u8* d, int n)   // one frame from the unit
             s_versionAsks++;
             u8 v[6] = { 0, 1, 0, 7, (u8)(s_status >> 8), (u8)s_status };
             Plain(AA_VERSION_RESPONSE, v, 6);
+            if (s_versionTwice)
+                Plain(AA_VERSION_RESPONSE, v, 6);
         } else if (id == AA_SSL_HANDSHAKE && s_tlsWrong) {
             if (s_tlsWrong == 1)
                 Plain(AA_OPEN_REQUEST, (const u8*)"\x08\x00", 2);
@@ -448,6 +451,19 @@ static void TestRefused()
     Check(s_s.silent, "no answer to the version: silent - tried again, not waited out (sheet 41)");
     AaClose(&s_s);
     Check(!AaOpen(&s_s, link, OnVideo, NULL, Quiet, "junk", 4, s_key, s_keyLen), "open: no certificate - false");
+}
+
+// HU 25.11 (VestaLogs(6)): after the cable's glitch each new try - "no answer to the version", in a second the
+// version agreed, then "TLS не сложился (0)" seven times in 10 min: the late answer to the try before came in place of
+// the phone's TLS. A version answer in the TLS's way is passed over.
+static void TestLateVersion()
+{
+    Phone(0);
+    s_versionTwice = true;
+    Open();
+    Check(AaConnect(&s_s, "seed", 4) && s_tlsUp, "a second (late) version answer before the TLS: passed over, TLS done");
+    AaClose(&s_s);
+    s_versionTwice = false;
 }
 
 static void TestTlsRefused()
@@ -912,6 +928,7 @@ int main()
     TestBigFrame();
     TestRest();
     TestTlsRefused();
+    TestLateVersion();
     TestConfigEdge();
     TestSensors();
     TestServices();

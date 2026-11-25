@@ -15,8 +15,12 @@
 #include "resample.h"   // the music 48 -> 44.1 kHz
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
+#include "veq.h"
 
-static const wchar_t* kVer = L"1.12";
+// VestaHome's fine equalizer (2026-11-25, VestaCore veq): its gains from "eq" (flat - the coarse one is on), the music
+// filtered after the rate's change
+static Eq s_eq;
+static const wchar_t* kVer = L"1.13";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -221,6 +225,13 @@ static void Receive(const wchar_t* cmd)
         AaSendKey(s_aa, !wcscmp(v, L"prev") ? AA_KEY_PREV : !wcscmp(v, L"next") ? AA_KEY_NEXT : AA_KEY_PLAY_PAUSE);
     } else if (!wcsncmp(cmd, L"nav.tap", 7)) {   // the top bar's turn touched: Android Auto's screen
         VhapSend(s_addon.vh, s_addon.self, L"open\tscreen=auto");
+    } else if (!wcsncmp(cmd, L"eq\t", 3)) {   // VestaHome's fine equalizer: the music's gains (vh_eq.inc)
+        wchar_t w[120];
+        char a[120];
+        int g[EQ_BANDS];
+        if (VhapField(cmd, L"g", w, 120) && WideCharToMultiByte(CP_ACP, 0, w, -1, a, 120, NULL, NULL) &&
+            EqGainsParse(a, g))
+            EqChange(&s_eq, g);
     } else if (!wcsncmp(cmd, L"night", 5) && VhapField(cmd, L"value", v, 4)) {
         s_night = v[0] == L'1';   // (kept for the next session: told when the phone starts the sensor)
         if (s_session)
@@ -321,6 +332,7 @@ static void MediaPlay(PcmOut& o, const u8* pcm, int len)
     for (int frames = len / 4; frames > 0;) {
         int n = frames < kRsFrames ? frames : kRsFrames;
         int made = Resample(&s_rs, in, n, s_rsOut, kRsFrames + 64);
+        EqRun(&s_eq, s_rsOut, made);
         if (made)
             PcmPlay(&o, (const BYTE*)s_rsOut, made * 4);
         in += n * 2;
@@ -1198,6 +1210,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
     Log(L"=== VestaAuto %s запущен", kVer);
     SupportCheck();   // (GStreamer loaded at the first mode: its 0.7 s and memory)
+    int flat[EQ_BANDS] = { 0 };
+    EqInit(&s_eq, flat, kMediaOut, 2);   // (flat until VestaHome tells the gains)
     VhapHello(&s_addon);
     SetTimer(s_addon.self, VHAP_TIMER_FIND, kFindMs, NULL);
     SetTimer(s_addon.self, TIMER_STATS, kStatsMs, NULL);

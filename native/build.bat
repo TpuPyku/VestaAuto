@@ -14,8 +14,8 @@ cd /d "%~dp0"
 set CORE=%~dp0..\..\VestaCore
 if not exist "%CORE%\vhap.cpp" set CORE=%~dp0..\core
 echo === VestaCore: %CORE%
-set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aasound.cpp aasplash.cpp resample.cpp aaqr.cpp ..\third_party\qrcodegen\qrcodegen.c aaproto.cpp aatls.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlicense.cpp" "%CORE%\vnav.cpp"
-set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aasound.obj aasplash.obj resample.obj aaqr.obj qrcodegen.obj aaproto.obj aatls.obj vhap.obj vlogdir.obj vlicense.obj vnav.obj
+set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aasound.cpp aasplash.cpp resample.cpp aaqr.cpp ..\third_party\qrcodegen\qrcodegen.c aaproto.cpp aatls.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlicense.cpp" "%CORE%\vnav.cpp" "%CORE%\veq.cpp"
+set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aasound.obj aasplash.obj resample.obj aaqr.obj qrcodegen.obj aaproto.obj aatls.obj vhap.obj vlogdir.obj vlicense.obj vnav.obj veq.obj
 set BR=..\third_party\bearssl-0.6
 if not exist obj\arm mkdir obj\arm
 if not exist obj\pc  mkdir obj\pc

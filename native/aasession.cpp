@@ -139,10 +139,18 @@ static bool HandshakeOut(AaSession* s)   // the TLS bytes waiting, as message 3
     return SendPlain(s, m);
 }
 
-static bool HandshakeIn(AaSession* s)   // the phone's message 3 into TLS
+// The phone's message 3 into TLS. A version answer before it is passed over (HU 25.11: after the cable's glitch the
+// first try got no answer in time, its late answer came in the next try's TLS - "TLS не сложился (0)" each time).
+static bool HandshakeIn(AaSession* s)
 {
     AaFrame f;
     int used = ReadFrame(s, &f, kConnectWaits);
+    for (int late = 0; late < 2 && used > 0 && f.len >= 2 &&
+                       (f.payload[0] << 8 | f.payload[1]) == AA_VERSION_RESPONSE; late++) {
+        Consume(s, used);
+        s->log(L"AA: опоздавший ответ на версию пропущен");
+        used = ReadFrame(s, &f, kConnectWaits);
+    }
     if (used <= 0 || f.len < 2 || (f.payload[0] << 8 | f.payload[1]) != AA_SSL_HANDSHAKE)
         return false;
     bool ok = AaTlsIn(&s->tls, f.payload + 2, f.len - 2);
