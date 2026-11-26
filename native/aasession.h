@@ -72,7 +72,8 @@ struct AaSession {
     int              configKeepLen;
     volatile bool    configAgain;                // AaVideoAgain: the kept set before the next frame
     int              videoSession, audioSession[AA_CHANNELS], frames;
-    int              writeFailed;   // writes to the phone that failed (the first logged)
+    bool             writeFailed;   // a write to the phone failed (logged): none more
+    unsigned long    writeFailedAt; // the first one's tick
     volatile bool    stop;
     volatile bool    byeDone;
     bool             silent;         // no answer to the version (switched too early?): try again, not waited out        // the goodbye done (ours answered, or the phone's): the session ended on purpose
@@ -92,10 +93,12 @@ struct AaSession {
 
 // The watch on the phone (HU 24.11: it stopped reading - the touches and the sound stood, a black screen until the
 // unit was restarted; the video alone tells nothing - a still screen sends none): nothing from the phone for
-// AA_PING_MS - a ping (it answers even with nothing to show); nothing for AA_QUIET_MS, or a write to it failed - hung.
-enum { AA_PING_MS = 5000, AA_QUIET_MS = 20000 };
+// AA_PING_MS - a ping (it answers even with nothing to show); nothing for AA_QUIET_MS, or writes to it failing for
+// AA_WRITE_GRACE_MS - hung (HU 26.11: not at the first failed one - the cable pulled fails a write before the read
+// tells the phone is gone, and that was said as "not answering").
+enum { AA_PING_MS = 5000, AA_QUIET_MS = 20000, AA_WRITE_GRACE_MS = 3000 };
 enum { AA_WATCH_OK, AA_WATCH_PING, AA_WATCH_HUNG };
-int AaWatch(unsigned long now, unsigned long lastIn, unsigned long lastPing, bool writeFailed);
+int AaWatch(unsigned long now, unsigned long lastIn, unsigned long lastPing, bool writeFailed, unsigned long failedAt);
 
 // Set up: the link, where the video goes, the log; the unit's certificate and key (PEM). false: not usable.
 bool AaOpen(AaSession* s, const AaLink& link, AaVideoFn video, void* videoCtx, AaLogFn log, const char* certPem,

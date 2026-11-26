@@ -20,7 +20,7 @@
 // VestaHome's fine equalizer (2026-11-25, VestaCore veq): its gains from "eq" (flat - the coarse one is on), the music
 // filtered after the rate's change
 static Eq s_eq;
-static const wchar_t* kVer = L"1.13";
+static const wchar_t* kVer = L"1.14";
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
@@ -112,6 +112,7 @@ static bool SplashStart();
 // watchdog below logs where it stands when it stops answering).
 static volatile UINT           s_uiMsg;
 static const wchar_t* volatile s_uiStep = L"";
+static wchar_t                 s_uiCmd[16];   // VestaHome's command being taken (the step; HU 26.11: an empty one)
 
 // The session's video on our screen; the phone told to send (a key frame first). While the splash is up (shown
 // again by VestaHome's icon: tester 2026-11-19 - the video started under the question, its key frame never came -
@@ -203,6 +204,12 @@ static void SplashEnd(bool go)   // OK / its time out: the phone's screen; Cance
 static void Receive(const wchar_t* cmd)
 {
     wchar_t v[24];
+    wcsncpy(s_uiCmd, cmd, 15);   // (to its tab: the command's name)
+    s_uiCmd[15] = 0;
+    wchar_t* tab = wcschr(s_uiCmd, L'\t');
+    if (tab)
+        *tab = 0;
+    s_uiStep = s_uiCmd;
     if (!wcsncmp(cmd, L"welcome", 7)) {
         Declare();
     } else if (!wcsncmp(cmd, L"gps", 3) && s_session && VhapField(cmd, L"fix", v, 4) && v[0] == L'1') {
@@ -853,10 +860,14 @@ static void AaScreen(bool on)
     s_leaving = false;
     HideVideo();
     SplashStop();
+    s_uiStep = L"AaScreen: SoundOff";
     SoundOff();
+    s_uiStep = L"AaScreen: NavOff";
     NavOff();
     s_session = false;
+    s_uiStep = L"AaScreen: navi off";
     VhapSend(s_addon.vh, s_addon.self, L"navi\ton=0");
+    s_uiStep = L"AaScreen";
     if (!front)   // our screen not open: the cable the phone's again (its tethering), the icon takes it back
         HoldCable(false);
     wcscpy(s_line, s_aa->hung ? L"Телефон не отвечает. Выньте кабель и вставьте снова — Android Auto вернётся"
@@ -995,8 +1006,8 @@ static void Stats()   // the video's numbers into the log while it shows
     OverUs();
     FeedStats st;
     FeedTake(&st);
-    Log(L"AA: подано %d, показано %d за 2 с (%d к/с), задержка %u / макс %u мс, ЦП %d%%", st.pushed, st.shown,
-        st.shown / 2, st.latAvg, st.latMax, st.cpu);
+    Log(L"AA: подано %d, показано %d за 2 с (%d к/с), задержка %u / макс %u мс, ЦП %d%%, шина %d (QoS %d)", st.pushed,
+        st.shown, st.shown / 2, st.latAvg, st.latMax, st.cpu, st.bus, st.qos);
 }
 
 static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)

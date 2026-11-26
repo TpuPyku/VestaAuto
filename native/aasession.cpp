@@ -96,12 +96,17 @@ static void Send(AaSession* s, int ch, const AaBuf& m, int flags = 0)   // encry
 {
     if (m.bad || !m.n || !s->lockOn)   // (closed: a late call from a window that hung - nothing, HU 18.11)
         return;
+    if (s->writeFailed)   // (the phone no longer reads: a write would wait on USB - the window hung 5 s, HU 26.11)
+        return;
     EnterCriticalSection(&s->lock);
     if (s->ready && AaTlsWrite(&s->tls, m.p, m.n)) {
         int r = AaTlsOut(&s->tls, s->rec, sizeof(s->rec));
-        if (!Write(s, s->frame, AaFrameWhole(s->frame, sizeof(s->frame), ch, AA_ENCRYPTED | flags, s->rec, r)) &&
-            !s->writeFailed++)
-            s->log(L"AA: телефону не записалось (канал %d) - дальше такие не пишу", ch);
+        if (!Write(s, s->frame, AaFrameWhole(s->frame, sizeof(s->frame), ch, AA_ENCRYPTED | flags, s->rec, r))) {
+            DWORD e = GetLastError();
+            s->writeFailed = true;
+            s->writeFailedAt = s->tick();
+            s->log(L"AA: телефону не записалось (канал %d, ошибка %u) - дальше такие не пишу", ch, (unsigned)e);
+        }
     }
     LeaveCriticalSection(&s->lock);
 }
@@ -268,8 +273,8 @@ static bool Video(AaSession* s, int id, u8* body, int len)   // false: not answe
         s->videoSession = (int)PbGet(body, len, 1, 0);
         s->log(L"AA: видео пошло, сеанс %d", s->videoSession);
     } else if (id == AA_MEDIA_TS && len >= 8) {
+        Ack(s, AA_CH_VIDEO, s->videoSession);   // (first: a slow push into the decoder must not hold the phone back)
         GiveFrame(s, body + 8, len - 8);
-        Ack(s, AA_CH_VIDEO, s->videoSession);
     } else if (id == AA_MEDIA) {
         if (len <= AA_CONFIG_MAX) {
             memcpy(s->config, body, len);
@@ -532,16 +537,16 @@ static bool Frame(AaSession* s, const AaFrame& f)
     return true;
 }
 
-int AaWatch(unsigned long now, unsigned long lastIn, unsigned long lastPing, bool writeFailed)
+int AaWatch(unsigned long now, unsigned long lastIn, unsigned long lastPing, bool writeFailed, unsigned long failedAt)
 {
-    if (writeFailed || now - lastIn >= AA_QUIET_MS)
+    if ((writeFailed && (long)(now - failedAt) >= AA_WRITE_GRACE_MS) || now - lastIn >= AA_QUIET_MS)
         return AA_WATCH_HUNG;
     return now - lastIn >= AA_PING_MS && now - lastPing >= AA_PING_MS ? AA_WATCH_PING : AA_WATCH_OK;
 }
 
 static bool Watch(AaSession* s, unsigned long now)   // false: the phone hung (said in the log)
 {
-    int w = AaWatch(now, s->lastIn, s->lastPing, s->writeFailed != 0);
+    int w = AaWatch(now, s->lastIn, s->lastPing, s->writeFailed, s->writeFailedAt);
     if (w == AA_WATCH_PING) {
         s->lastPing = now;
         Reply r;
