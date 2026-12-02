@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include "vhap.h"
 #include "vlogdir.h"
+#include "vlogfile.h"   // VestaCore: a log per boot
 #include "gstfeed.h"
 #include "aasession.h"
 #include "aasound.h"
@@ -31,14 +32,15 @@ static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 
-// ---- the log (VestaLogs on the card; none when "Журналы" are off in VestaHome)
+// ---- the log (VestaLogs on the card, a file per boot; none when "Журналы" are off in VestaHome)
 
 static void Log(const wchar_t* fmt, ...)
 {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
     if (GetFileAttributes(L"\\SDMMC\\VestaLogs.on") == 0xFFFFFFFF || !LogDir(dir, NULL))
         return;
-    _snwprintf(path, MAX_PATH, L"%sVestaAuto.log", dir);
+    if (!VLogPath(dir, L"VestaAuto", path))   // VestaAuto_<boot>[_<date>].log: a file per boot
+        return;
     wchar_t s[400];
     va_list a;
     va_start(a, fmt);
