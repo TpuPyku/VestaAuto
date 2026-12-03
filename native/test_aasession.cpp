@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <wchar.h>
+#include <winsock2.h>   // (before windows.h: the phone behind a socket, TestWholeTcp)
 #include "aasession.h"
+#include "aatcp.h"
 
 static int s_checks, s_failed;
 
@@ -443,6 +445,87 @@ static void TestWhole()
     const Heard_* lost = Got(AA_CH_CONTROL, AA_AUDIO_FOCUS_RESPONSE);
     Check(lost && PbGet(lost->b, lost->bl, 1, 0) == 3, "sound: another source (MODE) - the phone told it lost focus");
     AaClose(&s_s);
+}
+
+// ---- the same phone behind a socket (Android Auto over Wi-Fi, aatcp.h, 2026-12-03): the unit's bytes over the PC's
+// loopback, the phone's thread answers them as the cable's test does - the session must not tell the two apart
+
+static SOCKET s_relayListen;
+
+static int Whole(const u8* d, int n)   // the bytes of the whole frames at d's start
+{
+    int at = 0;
+    AaFrame f;
+    for (int used; (used = AaParse(d + at, n - at, &f)) > 0;)
+        at += used;
+    return at;
+}
+
+static bool FromUnit(SOCKET c, u8* got, int* gotLen)   // the unit's bytes in, whole frames to the phone; false - closed
+{
+    fd_set r;
+    FD_ZERO(&r);
+    FD_SET(c, &r);
+    timeval tv = { 0, 20000 };
+    if (select(0, &r, NULL, NULL, &tv) <= 0)
+        return true;
+    int k = recv(c, (char*)got + *gotLen, 400000 - *gotLen, 0);
+    if (k <= 0)
+        return false;
+    *gotLen += k;
+    s_emptyReads = 0;   // (the unit spoke: the phone's patience anew - its end is 50 quiet turns, 1 s)
+    int used = Whole(got, *gotLen);
+    PhoneWrite(NULL, got, used);
+    memmove(got, got + used, *gotLen - used);
+    *gotLen -= used;
+    return true;
+}
+
+static DWORD WINAPI Relay(LPVOID)
+{
+    SOCKET c = accept(s_relayListen, NULL, NULL);
+    static u8 got[400000];
+    int gotLen = 0;
+    u8 out[4096];
+    for (int n; FromUnit(c, got, &gotLen) && (n = PhoneRead(NULL, out, sizeof(out))) >= 0;)
+        if (n > 0)
+            send(c, (const char*)out, n, 0);
+    closesocket(c);   // (the phone gone: its script over)
+    return 0;
+}
+
+static void TestWholeTcp()
+{
+    Phone(0);
+    s_saidLen = 0, s_said[0] = 0;
+    AaTcpStart();
+    s_relayListen = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7F000001);
+    int len = sizeof(a);
+    bind(s_relayListen, (sockaddr*)&a, sizeof(a));
+    listen(s_relayListen, 1);
+    getsockname(s_relayListen, (sockaddr*)&a, &len);
+    HANDLE relay = CreateThread(NULL, 0, Relay, NULL, 0, NULL);
+    AaTcp t = { ~0u, 1000 };
+    AaIp ip = 0x7F000001;
+    Check(AaTcpFind(&t, &ip, 1, ntohs(a.sin_port), 1, 2000) == 0, "tcp: the phone found on its port");
+    AaLink link = { &t, AaTcpRead, AaTcpWrite };
+    Check(AaOpen(&s_s, link, OnVideo, NULL, Quiet, s_cert, s_certLen, s_key, s_keyLen), "tcp: open");
+    Check(AaConnect(&s_s, "seed", 4) && s_versionAsks == 1, "tcp: the version agreed, TLS done");
+    AaRun(&s_s);
+    Check(WaitForSingleObject(relay, 10000) == WAIT_OBJECT_0, "tcp: the phone's script over");
+    Check(s_discovered && s_opened && s_setUp && s_focused, "tcp: the services, a channel, the video set up, focused");
+    Check(s_videoAus == 1 && s_videoLen == (int)sizeof(kSps) + s_frameLen && !memcmp(s_video, kSps, sizeof(kSps)),
+          "tcp: the frame given out whole, its codec's set before it");
+    Check(s_acks == 2 && s_pings == 1 && s_sensorOk, "tcp: the frames acknowledged, the ping answered, the sensor on");
+    Check(Said(L"телефон отключён"), "tcp: the phone's socket closed - the session's end as the cable's out");
+    AaClose(&s_s);
+    AaTcpClose(&t);
+    CloseHandle(relay);
+    closesocket(s_relayListen);
 }
 
 static void TestRefused()
@@ -951,6 +1034,7 @@ int main()
         return 0;
     }
     TestWhole();
+    TestWholeTcp();
     TestRefused();
     TestBigFrame();
     TestRest();

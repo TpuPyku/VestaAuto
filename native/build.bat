@@ -14,8 +14,8 @@ cd /d "%~dp0"
 set CORE=%~dp0..\..\VestaCore
 if not exist "%CORE%\vhap.cpp" set CORE=%~dp0..\core
 echo === VestaCore: %CORE%
-set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aasound.cpp aasplash.cpp resample.cpp aaqr.cpp ..\third_party\qrcodegen\qrcodegen.c aaproto.cpp aatls.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp" "%CORE%\vlicense.cpp" "%CORE%\vnav.cpp" "%CORE%\veq.cpp"
-set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aasound.obj aasplash.obj resample.obj aaqr.obj qrcodegen.obj aaproto.obj aatls.obj vhap.obj vlogdir.obj vlogfile.obj vlicense.obj vnav.obj veq.obj
+set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aasound.cpp aasplash.cpp resample.cpp aaqr.cpp ..\third_party\qrcodegen\qrcodegen.c aaproto.cpp aatls.cpp aatcp.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp" "%CORE%\vlicense.cpp" "%CORE%\vnav.cpp" "%CORE%\veq.cpp"
+set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aasound.obj aasplash.obj resample.obj aaqr.obj qrcodegen.obj aaproto.obj aatls.obj aatcp.obj vhap.obj vlogdir.obj vlogfile.obj vlicense.obj vnav.obj veq.obj
 set BR=..\third_party\bearssl-0.6
 if not exist obj\arm mkdir obj\arm
 if not exist obj\pc  mkdir obj\pc
@@ -30,7 +30,7 @@ if errorlevel 1 goto fail
 pushd obj\arm
 "%VC%\ce\bin\x86_arm\link.exe" /nologo /SUBSYSTEM:WINDOWSCE,4.20 /MACHINE:ARM /OUT:"..\..\%OUT%\VestaAuto.exe" ^
   %OBJS% ..\bearssl_arm.lib ^
-  /LIBPATH:"%SDK%\Lib\armv4" /LIBPATH:"%VC%\ce\lib\armv4" coredll.lib corelibc.lib /NODEFAULTLIB:oldnames.lib /NODEFAULTLIB:advapi32.lib
+  /LIBPATH:"%SDK%\Lib\armv4" /LIBPATH:"%VC%\ce\lib\armv4" coredll.lib corelibc.lib ws2.lib /NODEFAULTLIB:oldnames.lib /NODEFAULTLIB:advapi32.lib
 if errorlevel 1 (popd & goto fail)
 popd
 
@@ -40,7 +40,7 @@ echo === x86 (desktop)
 if errorlevel 1 goto fail
 pushd obj\pc
 "%VC%\bin\link.exe" /nologo /SUBSYSTEM:WINDOWS /OUT:"..\..\%OUT%\VestaAutoPC.exe" %OBJS% ..\bearssl_pc.lib ^
-  /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" user32.lib gdi32.lib kernel32.lib advapi32.lib winmm.lib
+  /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" user32.lib gdi32.lib kernel32.lib advapi32.lib winmm.lib ws2_32.lib
 if errorlevel 1 (popd & goto fail)
 popd
 
@@ -49,6 +49,7 @@ call .\test_h264au.bat || goto fail
 call .\test_aaproto.bat || goto fail
 call .\test_aatls.bat || goto fail
 call .\test_aasession.bat || goto fail
+call .\test_aatcp.bat || goto fail
 call .\test_aasound.bat || goto fail
 call .\test_aaqr.bat || goto fail
 call .\test_aasplash.bat || goto fail
