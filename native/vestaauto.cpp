@@ -304,7 +304,8 @@ static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'
 }
 
 // ---- Android Auto over Wi-Fi, the probe (2026-12-03, aatcp.h): the button on our screen; the phone on the unit's
-// access point (VestaHome's Wi-Fi: "Точка доступа") with Android Auto's developer "Start head unit server" (TCP 5277),
+// access point (VestaHome's Wi-Fi: "Точка доступа"), or the unit on the phone's hotspot (the phone: its gateway, tried
+// first), with Android Auto's developer "Start head unit server" (TCP 5277),
 // looked for while no phone is on the cable; its session the cable's own. Its video's rate logged every 10 s.
 enum { WM_AAWIFI = WM_APP + 5, kWifiWaitMs = 700, kRateMs = 10000 };
 static volatile bool s_wifiWant;   // the button on (the UI's thread writes it)
@@ -871,7 +872,7 @@ static AaIp IniIp()   // the phone's address by hand: VestaAuto.ini beside the e
     return ip;
 }
 
-static void WifiLogLooked(const AaIp* list, int known, int n, int arpN, AaIp own, DWORD ms)   // where it looked
+static void WifiLogLooked(const AaIp* list, int known, int n, int arpN, int gwN, AaIp own, DWORD ms)   // where it looked
 {
     char a[16], o[16];
     wchar_t s[200] = L"";
@@ -880,26 +881,28 @@ static void WifiLogLooked(const AaIp* list, int known, int n, int arpN, AaIp own
         _snwprintf(s + wcslen(s), 199 - wcslen(s), L" %S", a);
     }
     AaIpText(own, o);
-    Log(L"AA Wi-Fi: телефона нет на порту %d (точка ГУ %S; адресов проверено %d за %lu мс; ARP %d, известные:%s)",
-        AA_WIFI_PORT, o, n, ms, arpN, known ? s : L" нет");
+    Log(L"AA Wi-Fi: телефона нет на порту %d (точка ГУ %S; адресов проверено %d за %lu мс; шлюзов %d, ARP %d, "
+        L"известные:%s)", AA_WIFI_PORT, o, n, ms, gwN, arpN, known ? s : L" нет");
 }
 
 // One look for the phone on the access point's net; found - its session (the cable's own), then a pause
 static void WifiTry()
 {
     static int s_misses;   // looks without the phone in a row (the log: the first, then every 12th - a minute)
-    AaIp own, mask, arp[128], list[AA_WIFI_MAX], manual = IniIp();
-    int from, to, arpN = AaArpTable(arp, 128);
+    AaIp own, mask, arp[128], gw[8], list[AA_WIFI_MAX], manual = IniIp();
+    int from, to, arpN = AaArpTable(arp, 128), gwN = AaGateways(gw, 8);   // (gw: the phone, its hotspot's client)
     AaWifiNet(&own, &mask, &from, &to);
-    int known = AaWifiCandidates(manual, arp, arpN < 0 ? 0 : arpN, own, mask, 1, 0, list, AA_WIFI_MAX);
-    int n = AaWifiCandidates(manual, arp, arpN < 0 ? 0 : arpN, own, mask, from, to, list, AA_WIFI_MAX);
+    arpN = arpN < 0 ? 0 : arpN;
+    gwN = gwN < 0 ? 0 : gwN;
+    int known = AaWifiCandidates(manual, gw, gwN, arp, arpN, own, mask, 1, 0, list, AA_WIFI_MAX);
+    int n = AaWifiCandidates(manual, gw, gwN, arp, arpN, own, mask, from, to, list, AA_WIFI_MAX);
     AaTcp t = { ~0u, 1000 };   // (a read's second with nothing, as AOA1:)
     DWORD t0 = GetTickCount();
     int i = AaTcpStart() ? AaTcpFind(&t, list, n, AA_WIFI_PORT, AA_TCP_BATCH, kWifiWaitMs) : -1;
     if (i < 0) {
         if (s_misses++ % 12 == 0)
-            WifiLogLooked(list, known, n, arpN, own, GetTickCount() - t0);
-        WifiLine(L"Телефон по Wi-Fi не найден. Включите точку доступа в VestaHome (Wi-Fi), подключите к ней телефон, "
+            WifiLogLooked(list, known, n, arpN, gwN, own, GetTickCount() - t0);
+        WifiLine(L"Телефон по Wi-Fi не найден. Подключите ГУ к точке доступа телефона (или телефон к точке ГУ), "
                  L"в Android Auto (режим разработчика) — «Start head unit server»");
         Sleep(3000);
         return;

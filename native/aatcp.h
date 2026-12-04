@@ -17,11 +17,14 @@ void AaIpText(AaIp ip, char* out);   // out: 16 bytes
 // 0 - none
 AaIp AaIniIp(const char* text, const char* key);
 
-// The addresses to try, in order: the one by hand (0 - none), the unit's ARP table's in the access point's net, then
-// the net's DHCP range (from..to: its host numbers); each once, never the unit's own, the net's own or its broadcast.
-// Their count (<= cap).
-int AaWifiCandidates(AaIp manual, const AaIp* arp, int arpN, AaIp own, AaIp mask, int from, int to, AaIp* out,
-                     int cap);
+// The addresses to try, in order: the one by hand (0 - none), the unit's gateways (gw: its default routes' next hops -
+// the unit a client of the phone's hotspot: the phone itself; any net), the unit's ARP table's in the access point's
+// net, then the net's DHCP range (from..to: its host numbers); each once, never the unit's own, the net's own or its
+// broadcast. Their count (<= cap).
+int AaWifiCandidates(AaIp manual, const AaIp* gw, int gwN, const AaIp* arp, int arpN, AaIp own, AaIp mask, int from,
+                     int to, AaIp* out, int cap);
+// The default routes' next hops of a MIB_IPFORWARDTABLE (its count, then rows of 14 DWORDs): their count (<= cap)
+int AaRoutes(const DWORD* table, AaIp* out, int cap);
 
 // The video's rate over the link: its access units and bytes, the longest gap between two (2.4 GHz judged by it)
 struct AaRate {
@@ -52,5 +55,6 @@ void AaTcpClose(AaTcp* t);
 // root: the registry's top (NULL - HKEY_LOCAL_MACHINE; the test's own key)
 void AaWifiNet(AaIp* own, AaIp* mask, int* from, int* to, void* root = 0);
 int  AaArpTable(AaIp* out, int cap);   // -1: no iphlpapi / GetIpNetTable
+int  AaGateways(AaIp* out, int cap);   // the unit's default routes' next hops (GetIpForwardTable); -1: none to ask
 
 #endif

@@ -49,7 +49,7 @@ static void TestCandidates()
 {
     AaIp arp[] = { 0xC0A80180, 0xC0A80101, 0x0A000005, 0xC0A801FF, 0xC0A80100, 0xC0A80165 };
     AaIp out[AA_WIFI_MAX];
-    int n = AaWifiCandidates(0, arp, 6, kOwn, kMask, 100, 199, out, AA_WIFI_MAX);
+    int n = AaWifiCandidates(0, NULL, 0, arp, 6, kOwn, kMask, 100, 199, out, AA_WIFI_MAX);
     Check(n == 100, "the ARP table's in the net, then the DHCP range, each once: 100");
     Check(out[0] == 0xC0A80180 && out[1] == 0xC0A80165, "the ARP table's first (its order)");
     Check(out[2] == 0xC0A80164 && out[3] == 0xC0A80166 && out[n - 1] == 0xC0A801C7,
@@ -65,20 +65,56 @@ static void TestCandidatesEdges()
     AaIp arp[] = { 0xC0A80101, 0xC0A80180, 0x0A000005, 0xC0A801FF, 0xC0A80100, 0xC0A80165 };
     AaIp out[AA_WIFI_MAX];
     int n;
-    n = AaWifiCandidates(0x0A000009, NULL, 0, kOwn, kMask, 1, 3, out, AA_WIFI_MAX);
+    n = AaWifiCandidates(0x0A000009, NULL, 0, NULL, 0, kOwn, kMask, 1, 3, out, AA_WIFI_MAX);
     Check(n == 3 && out[0] == 0x0A000009 && out[1] == 0xC0A80102 && out[2] == 0xC0A80103,
           "the address by hand first (even another net); the range skips the unit's own .1");
-    n = AaWifiCandidates(0xC0A80102, NULL, 0, kOwn, kMask, 1, 3, out, AA_WIFI_MAX);
+    n = AaWifiCandidates(0xC0A80102, NULL, 0, NULL, 0, kOwn, kMask, 1, 3, out, AA_WIFI_MAX);
     Check(n == 2 && out[0] == 0xC0A80102 && out[1] == 0xC0A80103, "the address by hand not tried twice");
-    Check(AaWifiCandidates(kOwn, NULL, 0, kOwn, kMask, 0, 0, out, AA_WIFI_MAX) == 0,
+    Check(AaWifiCandidates(kOwn, NULL, 0, NULL, 0, kOwn, kMask, 0, 0, out, AA_WIFI_MAX) == 0,
           "by hand the unit's own: not tried; the range's .0: the net's own");
-    n = AaWifiCandidates(0, arp, 6, kOwn, kMask, 100, 199, out, 3);
+    n = AaWifiCandidates(0, NULL, 0, arp, 6, kOwn, kMask, 100, 199, out, 3);
     Check(n == 3 && out[2] == 0xC0A80164, "no more than the room");
-    Check(AaWifiCandidates(0, NULL, 0, kOwn, kMask, 250, 300, out, AA_WIFI_MAX) == 5,
+    Check(AaWifiCandidates(0, NULL, 0, NULL, 0, kOwn, kMask, 250, 300, out, AA_WIFI_MAX) == 5,
           "the range's end past the net's: up to .254 only");
 }
 
 static void TestRateNext(AaRate& r);
+
+static void TestGatewayFirst()   // the unit a client of the phone's hotspot (tester 2026-12-04: 10.188.242.60)
+{
+    AaIp gw[] = { 0x0ABCF201, kOwn, 0, 0x0A000001, 0x0ABCF201 }, arp[] = { 0x0ABCF201, 0xC0A80180 };
+    AaIp out[AA_WIFI_MAX];
+    int n = AaWifiCandidates(0x0A000009, gw, 5, arp, 2, kOwn, kMask, 1, 0, out, AA_WIFI_MAX);
+    Check(n == 4 && out[0] == 0x0A000009 && out[1] == 0x0ABCF201 && out[2] == 0x0A000001 && out[3] == 0xC0A80180,
+          "the gateway (the phone's hotspot) right after the address by hand, any net, once; not the unit's own, not 0");
+    Check(AaWifiCandidates(0, gw, 4, NULL, 0, kOwn, kMask, 1, 0, out, 1) == 1 && out[0] == 0x0ABCF201,
+          "the gateway first when nothing by hand; no more than the room");
+}
+
+static void TestRoutes()   // MIB_IPFORWARDTABLE: the count, then rows of 14 DWORDs (dest, mask, policy, next hop, ...)
+{
+    static DWORD t[1 + 66 * 14];
+    memset(t, 0, sizeof(t));
+    t[0] = 4;
+    DWORD* r = t + 1;
+    r[56 + 3] = htonl(0x0A000063);                                       // past the count: not read
+    r[3] = htonl(0x0ABCF201);                                            // the default route: via the phone
+    r[14] = htonl(0x0ABCF200), r[15] = htonl(0xFFFFFF00), r[17] = htonl(0x0ABCF23C);   // its net: not a default
+    r[28 + 3] = 0;                                                       // a default without a next hop
+    r[42 + 3] = htonl(0xC0A80101);                                       // another default
+    AaIp out[4];
+    int n = AaRoutes(t, out, 4);
+    Check(n == 2 && out[0] == 0x0ABCF201 && out[1] == 0xC0A80101, "the default routes' next hops, in order");
+    Check(AaRoutes(t, out, 1) == 1, "no more than the room");
+    for (int i = 4; i < 66; i++)                                         // a dest with no mask, a mask with dest 0
+        r[i * 14 + (i & 1)] = htonl(0x0A000000), r[i * 14 + 3] = htonl(0x0A000063);
+    r[64 * 14] = r[64 * 14 + 1] = 0;                                     // a default past 64 rows: not read
+    t[0] = 66;
+    Check(AaRoutes(t, out, 4) == 2, "not a default: a dest or a mask; no more than 64 rows");
+    t[0] = 0;
+    Check(AaRoutes(t, out, 4) == 0, "an empty table: none");
+    Check(AaGateways(out, 4) >= 0, "the route table read (iphlpapi at run time)");
+}
 
 static void TestRate()
 {
@@ -210,6 +246,8 @@ int main()
     TestIni();
     TestCandidates();
     TestCandidatesEdges();
+    TestGatewayFirst();
+    TestRoutes();
     TestRate();
     TestSocket();
     TestUnitNet();

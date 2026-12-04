@@ -75,18 +75,31 @@ static bool Host(AaIp ip, AaIp own, AaIp mask)   // a phone's possible address i
     return (ip & mask) == (own & mask) && ip != own && (ip & ~mask) != 0 && (ip & ~mask) != (~mask & 0xFFFFFFFFUL);
 }
 
-int AaWifiCandidates(AaIp manual, const AaIp* arp, int arpN, AaIp own, AaIp mask, int from, int to, AaIp* out,
-                     int cap)
+int AaWifiCandidates(AaIp manual, const AaIp* gw, int gwN, const AaIp* arp, int arpN, AaIp own, AaIp mask, int from,
+                     int to, AaIp* out, int cap)
 {
     int n = 0;
     if (manual && manual != own)
         n = Add(manual, out, n, cap);
+    for (int i = 0; i < gwN; i++)
+        if (gw[i] && gw[i] != own)
+            n = Add(gw[i], out, n, cap);
     for (int i = 0; i < arpN; i++)
         if (Host(arp[i], own, mask))
             n = Add(arp[i], out, n, cap);
     for (int k = from; k <= to && !((AaIp)k & mask); k++)
         if (Host((own & mask) | (AaIp)k, own, mask))
             n = Add((own & mask) | (AaIp)k, out, n, cap);
+    return n;
+}
+
+int AaRoutes(const DWORD* table, AaIp* out, int cap)
+{
+    const DWORD* row = table + 1;
+    int n = 0;
+    for (DWORD i = 0; i < table[0] && i < 64 && n < cap; i++, row += 14)
+        if (!row[0] && !row[1] && row[3])   // (dest 0.0.0.0/0, a next hop)
+            out[n++] = ntohl(row[3]);
     return n;
 }
 
@@ -339,21 +352,39 @@ static int Rows(const DWORD* table, AaIp* out, int cap)   // the table's valid a
     return n;
 }
 
-typedef DWORD (WINAPI* GetIpNetTableFn)(void* table, ULONG* size, BOOL order);
+typedef DWORD (WINAPI* GetTableFn)(void* table, ULONG* size, BOOL order);   // GetIpNetTable, GetIpForwardTable
+
+static DWORD s_table[1 + 14 * 64];   // (its count, then up to 128 ARP rows of 6 DWORDs or 64 routes of 14)
+
+// iphlpapi's table getter name into s_table, then its rows by rows(): their count; -1: no iphlpapi / no such getter
+static int Table(const char* name, int (*rows)(const DWORD*, AaIp*, int), AaIp* out, int cap)
+{
+    HMODULE dll = LoadLibrary(L"iphlpapi.dll");
+    wchar_t w[32];
+    _snwprintf(w, 31, L"%S", name);
+    w[31] = 0;
+#ifdef UNDER_CE
+    GetTableFn get = dll ? (GetTableFn)GetProcAddress(dll, w) : NULL;
+#else
+    GetTableFn get = dll ? (GetTableFn)GetProcAddress(dll, name) : NULL;
+#endif
+    if (!get) {
+        if (dll)
+            FreeLibrary(dll);
+        return -1;
+    }
+    ULONG size = sizeof(s_table);
+    int n = get(s_table, &size, FALSE) == NO_ERROR ? rows(s_table, out, cap) : 0;
+    FreeLibrary(dll);
+    return n;
+}
 
 int AaArpTable(AaIp* out, int cap)
 {
-    HMODULE dll = LoadLibrary(L"iphlpapi.dll");
-#ifdef UNDER_CE
-    GetIpNetTableFn get = dll ? (GetIpNetTableFn)GetProcAddress(dll, L"GetIpNetTable") : NULL;
-#else
-    GetIpNetTableFn get = dll ? (GetIpNetTableFn)GetProcAddress(dll, "GetIpNetTable") : NULL;
-#endif
-    if (!get)
-        return -1;
-    static DWORD s_table[1 + 6 * 128];   // (its count, then up to 128 rows)
-    ULONG size = sizeof(s_table);
-    int n = get(s_table, &size, FALSE) == NO_ERROR ? Rows(s_table, out, cap) : 0;
-    FreeLibrary(dll);
-    return n;
+    return Table("GetIpNetTable", Rows, out, cap);
+}
+
+int AaGateways(AaIp* out, int cap)
+{
+    return Table("GetIpForwardTable", AaRoutes, out, cap);
 }
