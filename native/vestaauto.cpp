@@ -22,14 +22,16 @@
 // VestaHome's fine equalizer (2026-11-25, VestaCore veq): its gains from "eq" (flat - the coarse one is on), the music
 // filtered after the rate's change
 static Eq s_eq;
-static const wchar_t* kVer = L"1.17";
+#include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
+#define VA_VER L"1.17" L"." BUILD_YMD   // the version: here x.y, the date by the build
+static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
 static const RECT kBack = { 300, 380, 500, 444 };   // "Назад" (no phone)
 
 static void Receive(const wchar_t* cmd);
 static LRESULT s_reply;   // what VestaHome gets back for its message: 2 - a key taken (Receive)
-static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=1.4", Receive };   // (id = the folder)
+static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=" VA_VER, Receive };   // (id = the folder)
 static HWND    s_own, s_video;
 static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
 

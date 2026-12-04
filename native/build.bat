@@ -20,6 +20,9 @@ set BR=..\third_party\bearssl-0.6
 if not exist obj\arm mkdir obj\arm
 if not exist obj\pc  mkdir obj\pc
 if not exist "%OUT%" mkdir "%OUT%"
+rem the build's date for the version (x.y.YYMMDD, VestaCore buildymd.py -> obj\buildymd.h)
+python "%CORE%\buildymd.py" obj\buildymd.h
+if errorlevel 1 goto fail
 if not exist obj\bearssl_arm.lib call .\build_bearssl.bat || goto fail
 
 echo === ARM (Windows CE)
