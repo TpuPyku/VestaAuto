@@ -23,7 +23,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.17" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.18" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
