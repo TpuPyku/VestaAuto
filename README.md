@@ -1,11 +1,6 @@
 # VestaAuto
 
-Android Auto by cable on the Lada Vesta head unit (Windows CE 6), a VestaHome add-on. Closed source; the program
-itself is free. A support splash shows at each session start (a donation link, boosty.to/vesta_home) unless the
-unit has a support license: `VestaLicense.key` for its ID (shown in VestaHome, "О системе"), checked by VestaAuto
-itself (VestaCore `vlicense`).
-
-Licence: see `LICENSE` (all rights reserved; the compiled program free to use and pass on).
+Android Auto on the Lada Vesta head unit (Windows CE 6), a VestaHome add-on. The program is free. 
 
 Third-party code: BearSSL 0.6 (MIT, `third_party/bearssl-0.6`), QR Code generator by Project Nayuki (MIT,
 `third_party/qrcodegen`, v1.8.0). VestaCore (`core/`, by the same author) is used here by the author's permission.
@@ -15,4 +10,4 @@ Third-party code: BearSSL 0.6 (MIT, `third_party/bearssl-0.6`), QR Code generato
 VestaAuto is free. If you like it:
 
 - give the repository a ⭐ star (the **Star** button at the top of the page) — it helps others find it;
-- support the development on [Boosty](https://boosty.to/vesta_home) — voluntary, everything stays free.
+- support the development on [Boosty](https://boosty.to/vesta_home) - voluntary, everything stays free.
