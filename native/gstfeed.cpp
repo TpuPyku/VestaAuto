@@ -22,6 +22,7 @@ static const char* kGstLibs[] = { "libglib.dll", "libgmodule.dll", "libgthread.d
     "libgstsdp.dll", "libgstvframer.dll", "libgstapp.dll" };
 enum { kLibs = sizeof(kGstLibs) / sizeof(kGstLibs[0]), kGlib = 0, kGobject = 3, kGst = 4, kInterfaces = 5 };
 enum { GST_STATE_NULL = 1, GST_STATE_PLAYING = 4, GST_FORMAT_TIME = 3, MSG_EOS = 1, MSG_ERROR = 2, MSG_WARNING = 4,
+       MSG_QOS = 1 << 24, kMsgType = 0x18,   // (GstMessage 0.10, 32 bits: its type at 0x18 - VestaHome video.cpp)
        kFps = 30, kRing = 256, kFlagsVideo = 0x01 | 0x40 };   // playbin2: video + native video (as the shell)
 // GstBuffer 0.10 on a 32-bit CPU: GstMiniObject (type, refcount, flags, reserved) 16 bytes, then data, size,
 // timestamp, duration (guint64)
@@ -75,6 +76,7 @@ static int       s_avcLen;
 static CRITICAL_SECTION s_cs;       // the numbers below: the feeding thread, the probe (GStreamer's thread), the UI
 static DWORD     s_pushTick[kRing];
 static int       s_pushed, s_shown;
+static int       s_busN, s_qosN;      // since FeedTake: messages off the bus, QoS ones
 static DWORD     s_latSum, s_latMax;
 static DWORD     s_idle0, s_tick0;
 
@@ -264,7 +266,9 @@ void FeedTake(FeedStats* s)
     s->shown = s_shown;
     s->latAvg = s_shown ? s_latSum / s_shown : 0;
     s->latMax = s_latMax;
-    s_pushed = s_shown = 0;
+    s->bus = s_busN;
+    s->qos = s_qosN;
+    s_pushed = s_shown = s_busN = s_qosN = 0;
     s_latSum = s_latMax = 0;
     LeaveCriticalSection(&s_cs);
     DWORD idle = Idle(), tick = GetTickCount();
@@ -516,27 +520,36 @@ bool FeedRunning()
     return s_pipe != NULL;
 }
 
+static void BusError(void* m, int type)   // an error or a warning off the bus: to the log
+{
+    GError_* e = NULL;
+    char* dbg = NULL;
+    G.parseError(m, &e, &dbg);
+    LogU8(type == MSG_ERROR ? L"ОШИБКА" : L"предупреждение", e ? e->message : NULL);
+    if (dbg)
+        LogU8(L"  подробно", dbg);
+    if (e)
+        G.errorFree(e);
+    G.gfree(dbg);
+}
+
 void FeedPoll()
 {
     if (!s_bus)
         return;
+    // every message off (VestaHome 6904298, the same fault: only these three were taken - the state changes and
+    // the QoS of each late frame stayed all the session, each pop walked the growing queue under the bus's lock,
+    // the decoder's threads waited to post; HU 26.11: 55 s of frames pushed, none shown)
     void* m;
-    while ((m = G.popFiltered(s_bus, MSG_EOS)) != NULL) {
+    while ((m = G.popFiltered(s_bus, -1)) != NULL) {   // GST_MESSAGE_ANY
+        int type = *(int*)((char*)m + kMsgType);
+        s_busN++;
+        if (type == MSG_QOS)
+            s_qosN++;
+        if (type == MSG_EOS)
+            Log(L"gst: конец потока%s", L"");
+        if (type == MSG_ERROR || type == MSG_WARNING)
+            BusError(m, type);
         G.msgUnref(m);
-        Log(L"gst: конец потока%s", L"");
-    }
-    for (int type = MSG_ERROR; type <= MSG_WARNING; type *= 2) {
-        while ((m = G.popFiltered(s_bus, type)) != NULL) {
-            GError_* e = NULL;
-            char* dbg = NULL;
-            G.parseError(m, &e, &dbg);
-            LogU8(type == MSG_ERROR ? L"ОШИБКА" : L"предупреждение", e ? e->message : NULL);
-            if (dbg)
-                LogU8(L"  подробно", dbg);
-            if (e)
-                G.errorFree(e);
-            G.gfree(dbg);
-            G.msgUnref(m);
-        }
     }
 }

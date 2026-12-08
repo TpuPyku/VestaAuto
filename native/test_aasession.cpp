@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <wchar.h>
+#include <winsock2.h>   // (before windows.h: the phone behind a socket, TestWholeTcp)
 #include "aasession.h"
+#include "aatcp.h"
 
 static int s_checks, s_failed;
 
@@ -312,9 +314,12 @@ static void Took(const u8* d, int n)   // one frame from the unit
 }
 
 static bool s_refuseWrites;   // the phone's end refuses the unit's writes (the cable half out)
+static int  s_writeTries;     // the unit's writes that came to the link
+static int  s_goneAfter;      // > 0: the phone gone after so many empty reads (the cable pulled)
 
 static bool PhoneWrite(void*, const u8* buf, int len)
 {
+    s_writeTries++;
     if (s_gone || s_refuseWrites)
         return false;
     int at = 0;
@@ -340,12 +345,15 @@ static int PhoneRead(void*, u8* buf, int cap)
             s_toUnitAt = s_toUnitLen = 0;
         return k;
     }
-    return s_gone || s_endWhenEmpty || ++s_emptyReads > 50 ? -1 : 0;
+    ++s_emptyReads;
+    return s_gone || s_endWhenEmpty || s_emptyReads > 50 || (s_goneAfter && s_emptyReads > s_goneAfter) ? -1 : 0;
 }
 
+static int s_acksAtVideo;   // the acknowledgements the phone had when a frame went to the decoder
 static void OnVideo(void*, const u8* au, int len)
 {
     s_videoAus++;
+    s_acksAtVideo = s_acks;
     if (len <= (int)sizeof(s_video)) {
         memcpy(s_video, au, len);
         s_videoLen = len;
@@ -414,6 +422,8 @@ static void TestWhole()
     Check(s_videoLen == (int)sizeof(kSps) + frame && !memcmp(s_video, kSps, sizeof(kSps)) && s_video[sizeof(kSps) + 3] == 1,
           "video: the codec's set before the frame, its timestamp cut, the two parts joined");
     Check(s_acks == 2 && s_ackSession == 5, "video: the codec's set and the frame acknowledged with the session's number");
+    Check(s_acksAtVideo == 2, "video: the frame acknowledged before it goes to the decoder (HU 26.11: a slow push "
+          "held the acks back - the phone fell to 3 frames a second)");
     Check(s_pings == 1 && s_pingBackLen == 2 && s_pingBack[1] == 0x2A, "a ping between a frame's parts answered");
     Check(s_sensorOk && s_sensorEvents == 1, "sensor: started, its event sent");
     Check(s_drivingKind == AA_SENSOR_DRIVING, "sensor: the driving status asked - the driving event");
@@ -435,6 +445,87 @@ static void TestWhole()
     const Heard_* lost = Got(AA_CH_CONTROL, AA_AUDIO_FOCUS_RESPONSE);
     Check(lost && PbGet(lost->b, lost->bl, 1, 0) == 3, "sound: another source (MODE) - the phone told it lost focus");
     AaClose(&s_s);
+}
+
+// ---- the same phone behind a socket (Android Auto over Wi-Fi, aatcp.h, 2026-12-03): the unit's bytes over the PC's
+// loopback, the phone's thread answers them as the cable's test does - the session must not tell the two apart
+
+static SOCKET s_relayListen;
+
+static int Whole(const u8* d, int n)   // the bytes of the whole frames at d's start
+{
+    int at = 0;
+    AaFrame f;
+    for (int used; (used = AaParse(d + at, n - at, &f)) > 0;)
+        at += used;
+    return at;
+}
+
+static bool FromUnit(SOCKET c, u8* got, int* gotLen)   // the unit's bytes in, whole frames to the phone; false - closed
+{
+    fd_set r;
+    FD_ZERO(&r);
+    FD_SET(c, &r);
+    timeval tv = { 0, 20000 };
+    if (select(0, &r, NULL, NULL, &tv) <= 0)
+        return true;
+    int k = recv(c, (char*)got + *gotLen, 400000 - *gotLen, 0);
+    if (k <= 0)
+        return false;
+    *gotLen += k;
+    s_emptyReads = 0;   // (the unit spoke: the phone's patience anew - its end is 50 quiet turns, 1 s)
+    int used = Whole(got, *gotLen);
+    PhoneWrite(NULL, got, used);
+    memmove(got, got + used, *gotLen - used);
+    *gotLen -= used;
+    return true;
+}
+
+static DWORD WINAPI Relay(LPVOID)
+{
+    SOCKET c = accept(s_relayListen, NULL, NULL);
+    static u8 got[400000];
+    int gotLen = 0;
+    u8 out[4096];
+    for (int n; FromUnit(c, got, &gotLen) && (n = PhoneRead(NULL, out, sizeof(out))) >= 0;)
+        if (n > 0)
+            send(c, (const char*)out, n, 0);
+    closesocket(c);   // (the phone gone: its script over)
+    return 0;
+}
+
+static void TestWholeTcp()
+{
+    Phone(0);
+    s_saidLen = 0, s_said[0] = 0;
+    AaTcpStart();
+    s_relayListen = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7F000001);
+    int len = sizeof(a);
+    bind(s_relayListen, (sockaddr*)&a, sizeof(a));
+    listen(s_relayListen, 1);
+    getsockname(s_relayListen, (sockaddr*)&a, &len);
+    HANDLE relay = CreateThread(NULL, 0, Relay, NULL, 0, NULL);
+    AaTcp t = { ~0u, 1000 };
+    AaIp ip = 0x7F000001;
+    Check(AaTcpFind(&t, &ip, 1, ntohs(a.sin_port), 1, 2000) == 0, "tcp: the phone found on its port");
+    AaLink link = { &t, AaTcpRead, AaTcpWrite };
+    Check(AaOpen(&s_s, link, OnVideo, NULL, Quiet, s_cert, s_certLen, s_key, s_keyLen), "tcp: open");
+    Check(AaConnect(&s_s, "seed", 4) && s_versionAsks == 1, "tcp: the version agreed, TLS done");
+    AaRun(&s_s);
+    Check(WaitForSingleObject(relay, 10000) == WAIT_OBJECT_0, "tcp: the phone's script over");
+    Check(s_discovered && s_opened && s_setUp && s_focused, "tcp: the services, a channel, the video set up, focused");
+    Check(s_videoAus == 1 && s_videoLen == (int)sizeof(kSps) + s_frameLen && !memcmp(s_video, kSps, sizeof(kSps)),
+          "tcp: the frame given out whole, its codec's set before it");
+    Check(s_acks == 2 && s_pings == 1 && s_sensorOk, "tcp: the frames acknowledged, the ping answered, the sensor on");
+    Check(Said(L"телефон отключён"), "tcp: the phone's socket closed - the session's end as the cable's out");
+    AaClose(&s_s);
+    AaTcpClose(&t);
+    CloseHandle(relay);
+    closesocket(s_relayListen);
 }
 
 static void TestRefused()
@@ -850,6 +941,10 @@ static void TestRest()
     s_refuseWrites = false;
     const wchar_t* w = wcsstr(s_said, L"не записалось");
     Check(first && w && !wcsstr(w + 1, L"не записалось"), "a write the phone refused: in the log at once, once");
+    int tries = s_writeTries;
+    AaSendTouch(&s_s, 10, 10, AA_PRESS);
+    Check(s_writeTries == tries, "after a refused write none more to the link (HU 26.11: the window hung 5 s writing "
+          "to a phone that no longer read)");
     AaClose(&s_s);
 }
 
@@ -857,20 +952,29 @@ static void TestRest()
 // was restarted): the rule, then a session with a made-up clock - a second each look at it
 static void TestWatchRule()
 {
-    Check(AaWatch(1000, 1000, 1000, false) == AA_WATCH_OK, "watch: the phone just heard - nothing");
-    Check(AaWatch(1000 + AA_PING_MS - 1, 1000, 1000, false) == AA_WATCH_OK, "watch: quiet under the ping's time - nothing");
-    Check(AaWatch(1000 + AA_PING_MS, 1000, 1000, false) == AA_WATCH_PING, "watch: quiet for the ping's time - a ping");
-    Check(AaWatch(10000, 9000, 0, false) == AA_WATCH_OK, "watch: heard a second ago, no ping for long - nothing");
-    Check(AaWatch(1000 + AA_PING_MS + 1000, 1000, 1000 + AA_PING_MS, false) == AA_WATCH_OK,
+    Check(AaWatch(1000, 1000, 1000, false, 0) == AA_WATCH_OK, "watch: the phone just heard - nothing");
+    Check(AaWatch(1000 + AA_PING_MS - 1, 1000, 1000, false, 0) == AA_WATCH_OK, "watch: quiet under the ping's time - nothing");
+    Check(AaWatch(1000 + AA_PING_MS, 1000, 1000, false, 0) == AA_WATCH_PING, "watch: quiet for the ping's time - a ping");
+    Check(AaWatch(10000, 9000, 0, false, 0) == AA_WATCH_OK, "watch: heard a second ago, no ping for long - nothing");
+    Check(AaWatch(1000 + AA_PING_MS + 1000, 1000, 1000 + AA_PING_MS, false, 0) == AA_WATCH_OK,
           "watch: pinged a second ago - waits");
-    Check(AaWatch(1000 + 2 * AA_PING_MS, 1000, 1000 + AA_PING_MS, false) == AA_WATCH_PING,
+    Check(AaWatch(1000 + 2 * AA_PING_MS, 1000, 1000 + AA_PING_MS, false, 0) == AA_WATCH_PING,
           "watch: still quiet a ping's time after the last - another");
-    Check(AaWatch(1000 + AA_QUIET_MS - 1, 1000, 1000 + AA_QUIET_MS - 1, false) == AA_WATCH_OK,
+    Check(AaWatch(1000 + AA_QUIET_MS - 1, 1000, 1000 + AA_QUIET_MS - 1, false, 0) == AA_WATCH_OK,
           "watch: just under the quiet's limit - not yet hung");
-    Check(AaWatch(1000 + AA_QUIET_MS, 1000, 1000 + AA_QUIET_MS - 1, false) == AA_WATCH_HUNG,
+    Check(AaWatch(1000 + AA_QUIET_MS, 1000, 1000 + AA_QUIET_MS - 1, false, 0) == AA_WATCH_HUNG,
           "watch: nothing from the phone for the quiet's limit - hung");
-    Check(AaWatch(1000, 1000, 1000, true) == AA_WATCH_HUNG, "watch: a write to the phone failed - hung at once");
-    Check(AaWatch(5, 0xFFFFFFFFul - 1000, 0xFFFFFFFFul - 1000, false) == AA_WATCH_OK,
+    Check(AaWatch(1000, 1000, 1000, true, 1000) == AA_WATCH_OK, "watch: a write just failed - the cable may be out: "
+          "the read is given its time to tell (HU 26.11: \"not answering\" when the car was switched off)");
+    Check(AaWatch(1000 + AA_WRITE_GRACE_MS - 1, 1000 + AA_WRITE_GRACE_MS - 1, 1000, true, 1000) == AA_WATCH_OK,
+          "watch: writes failing, just under their limit - not yet hung");
+    Check(AaWatch(1000 + AA_WRITE_GRACE_MS, 1000 + AA_WRITE_GRACE_MS, 1000, true, 1000) == AA_WATCH_HUNG,
+          "watch: writes failing for their limit, the phone still on USB - hung, though it is heard");
+    Check(AaWatch(1000, 1000, 1000, true, 2000) == AA_WATCH_OK,
+          "watch: the write failed after the look's time was taken (a later tick) - not a wrapped clock, not hung");
+    Check(AaWatch(1000 + AA_WRITE_GRACE_MS, 1000, 1000, false, 1000) != AA_WATCH_HUNG,
+          "watch: no write failed - its time means nothing");
+    Check(AaWatch(5, 0xFFFFFFFFul - 1000, 0xFFFFFFFFul - 1000, false, 0) == AA_WATCH_OK,
           "watch: the tick count wrapped - still a second of quiet");
 }
 
@@ -880,7 +984,7 @@ static unsigned long Clock()
     return s_now += 1000;
 }
 
-static void Watched(bool answers, bool refuse)
+static void Watched(bool answers, bool refuse, int goneAfter = 0)
 {
     Phone(0);
     Open();
@@ -889,11 +993,13 @@ static void Watched(bool answers, bool refuse)
     s_now = 0;
     s_answerPings = answers;
     s_refuseWrites = refuse;   // (the phone stopped reading: the unit's first answer fails)
+    s_goneAfter = goneAfter;
     s_stays = true;
     s_unitPings = s_emptyReads = 0;   // (the made-up phone is gone after 50 empty reads: 50 s here)
     s_saidLen = 0, s_said[0] = 0;
     AaRun(&s_s);
     s_refuseWrites = s_stays = false;
+    s_goneAfter = 0;
     s_answerPings = true;
 }
 
@@ -913,6 +1019,10 @@ static void TestWatch()
     Check(s_s.hung && Said(L"запись не идёт") && s_now < quiet,
           "watch: the writes to the phone fail - hung at the first failed one, sooner than the quiet's limit");
     AaClose(&s_s);
+    Watched(false, true, 2);
+    Check(!s_s.hung && Said(L"телефон отключён") && !Said(L"не отвечает"),
+          "watch: a write fails as the cable is pulled - said as gone, not as a phone that hung (HU 26.11)");
+    AaClose(&s_s);
 }
 
 int main()
@@ -924,6 +1034,7 @@ int main()
         return 0;
     }
     TestWhole();
+    TestWholeTcp();
     TestRefused();
     TestBigFrame();
     TestRest();

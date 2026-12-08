@@ -15,6 +15,7 @@ bool PcmOpen(PcmOut* o, int rate, int channels)
     wf.nBlockAlign = (WORD)(channels * 2);
     wf.nAvgBytesPerSec = rate * wf.nBlockAlign;
     o->done = CreateEvent(NULL, FALSE, FALSE, NULL);
+    o->bps = wf.nAvgBytesPerSec;
     if (o->done && waveOutOpen(&o->h, WAVE_MAPPER, &wf, (DWORD_PTR)o->done, 0, CALLBACK_EVENT) == MMSYSERR_NOERROR)
         return true;
     o->h = NULL;
@@ -33,6 +34,35 @@ int PcmQueued(const PcmOut* o)
     for (int i = 0; i < kPcmSlots; i++)
         n += Busy(o->hdr[i]);
     return n;
+}
+
+int PcmQueuedMs(const PcmOut* o)
+{
+    DWORD bytes = 0;
+    for (int i = 0; i < kPcmSlots; i++)
+        bytes += Busy(o->hdr[i]) ? o->hdr[i].dwBufferLength : 0;
+    return o->bps ? (int)(bytes * 1000 / o->bps) : 0;
+}
+
+void PcmSetLead(PcmOut* o, int ms)
+{
+    o->leadMs = ms;
+}
+
+static void Hold(PcmOut* o, bool held)   // waveOut paused or played on, as it changes
+{
+    if (held != o->held && o->h) {
+        if (held)
+            waveOutPause(o->h);
+        else
+            waveOutRestart(o->h);
+    }
+    o->held = held;
+}
+
+void PcmFlush(PcmOut* o)
+{
+    Hold(o, false);
 }
 
 static bool WaitFree(PcmOut* o, WAVEHDR& w)
@@ -68,12 +98,14 @@ bool PcmPlay(PcmOut* o, const BYTE* pcm, int len)
         w.lpData = (LPSTR)m;
         o->cap[i] = len;
     }
+    Hold(o, PcmHoldBefore(o->held, PcmQueued(o), o->leadMs));
     memcpy(w.lpData, pcm, len);
     w.dwBufferLength = len;
     w.dwFlags = 0;
     waveOutPrepareHeader(o->h, &w, sizeof(w));
     waveOutWrite(o->h, &w, sizeof(w));
     o->next = (i + 1) % kPcmSlots;
+    Hold(o, PcmHoldAfter(o->held, PcmQueuedMs(o), o->leadMs));
     return true;
 }
 
