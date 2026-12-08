@@ -2,6 +2,7 @@
 // and the link over a real socket - a "phone" listening on this PC's loopback, the addresses before it refusing.
 #include <winsock2.h>
 #include <windows.h>
+#include <iptypes.h>
 #include <stdio.h>
 #include <string.h>
 #include "aatcp.h"
@@ -43,6 +44,16 @@ static void TestIni()
     Check(AaIniIp("xwifi_ip=192.168.1.120\r\n", "wifi_ip") == 0 && AaIniIp("wifi_ip=no\r\n", "wifi_ip") == 0 &&
           AaIniIp("", "wifi_ip") == 0, "the ini: another key that ends the same, not an address, empty - none");
     Check(AaIniIp("a=1\nwifi_ip=10.1.2.3", "wifi_ip") == 0x0A010203, "the ini: the key on a later line (LF only)");
+}
+
+static void TestIniText()
+{
+    char v[8] = "x";
+    Check(AaIniText("a=1\r\nkey=two words\r\n", "key", v, 8) && !strcmp(v, "two wor"),
+          "a key's text: to the line's end, cut to its room");
+    Check(AaIniText("key=\nkey=2", "key", v, 8) && !v[0], "an empty value: there, empty (the first line's)");
+    strcpy(v, "old");
+    Check(!AaIniText("xkey=1\nkeys=2\n", "key", v, 8) && !v[0], "other keys only: none, empty (the old text gone)");
 }
 
 static void TestCandidates()
@@ -204,6 +215,60 @@ static void TestSocket()
     closesocket(l);
 }
 
+static void TestServer()   // the unit the server: a phone connects to it (wireless Android Auto)
+{
+    AaTcp l = { AaTcpListen(0), 0 };
+    sockaddr_in a;
+    int len = sizeof(a);
+    getsockname((SOCKET)l.sock, (sockaddr*)&a, &len);
+    Check(l.sock != ~0u && a.sin_port != 0, "listening");
+    Check(AaTcpListen(ntohs(a.sin_port)) == ~0u, "the port taken already: none");
+    AaTcp t = { 7, 300 };
+    DWORD t0 = GetTickCount();
+    Check(!AaTcpAccept(l.sock, &t, 200) && t.sock == ~0u && GetTickCount() - t0 >= 150, "nobody came: none, waited");
+    SOCKET p = socket(AF_INET, SOCK_STREAM, 0);
+    a.sin_addr.s_addr = htonl(0x7F000001);
+    Check(connect(p, (sockaddr*)&a, sizeof(a)) == 0, "the phone connected");
+    Check(AaTcpAccept(l.sock, &t, 2000) && t.sock != ~0u, "the phone taken");
+    send(p, "xyz", 3, 0);
+    u8 buf[8];
+    Check(AaTcpRead(&t, buf, sizeof(buf)) == 3 && !memcmp(buf, "xyz", 3), "its bytes read");
+    Check(AaTcpWrite(&t, (const u8*)"ok", 2) && recv(p, (char*)buf, sizeof(buf), 0) == 2, "written to it");
+    closesocket(p);
+    AaTcpClose(&t);
+    AaTcpClose(&l);
+    Check(!AaTcpAccept(l.sock, &t, 10), "no listener: none");
+}
+
+static void TestMac()   // the access point's MAC (the phone told it as the BSSID)
+{
+    IP_ADAPTER_INFO ad[2];
+    memset(ad, 0, sizeof(ad));
+    ad[0].Next = &ad[1];
+    ad[0].AddressLength = 6;
+    memset(ad[0].Address, 0x11, 6);
+    strcpy(ad[0].IpAddressList.IpAddress.String, "10.0.0.5");
+    IP_ADDR_STRING second;
+    memset(&second, 0, sizeof(second));
+    strcpy(second.IpAddress.String, "192.168.1.1");
+    ad[1].AddressLength = 6;
+    memcpy(ad[1].Address, "\x00\x1a\x2b\x3c\x4d\x5e", 6);
+    strcpy(ad[1].IpAddressList.IpAddress.String, "0.0.0.0");
+    ad[1].IpAddressList.Next = &second;
+    u8 mac[6] = { 0 };
+    Check(AaMacOf(ad, kOwn, mac) && !memcmp(mac, "\x00\x1a\x2b\x3c\x4d\x5e", 6),
+          "the adapter with the address (its second): its MAC");
+    Check(!AaMacOf(ad, 0x0A000006, mac), "no adapter with it: none");
+    ad[1].AddressLength = 8;
+    Check(!AaMacOf(ad, kOwn, mac), "not a 6-byte MAC: none");
+    Check(!AaMacOf(NULL, kOwn, mac), "no adapters: none");
+    Check(!AaAdapterMac(0x7F0000FE, mac), "the PC's adapters: none with such an address");
+    char host[256];
+    hostent* h = gethostname(host, sizeof(host)) == 0 ? gethostbyname(host) : NULL;
+    AaIp pc = h && h->h_addr_list[0] ? ntohl(*(u_long*)h->h_addr_list[0]) : 0;
+    Check(pc && pc >> 24 != 127 && AaAdapterMac(pc, mac), "the PC's own address: its adapter's MAC");
+}
+
 static void TestUnitNet()   // the PC has no such registry: the firmware's own
 {
     AaIp own = 0, mask = 0;
@@ -244,12 +309,15 @@ int main()
 {
     TestParse();
     TestIni();
+    TestIniText();
     TestCandidates();
     TestCandidatesEdges();
     TestGatewayFirst();
     TestRoutes();
     TestRate();
     TestSocket();
+    TestServer();
+    TestMac();
     TestUnitNet();
     printf("test_aatcp: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;

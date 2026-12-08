@@ -18,12 +18,15 @@
 #include "vlicense.h"
 #include "veq.h"
 #include "aatcp.h"   // Android Auto over Wi-Fi, the probe
+#include "aawl.h"    // wireless Android Auto: its start over Bluetooth
+#include "aabt.h"
+#include "vtheme.h"  // VestaCore: where VestaHome is (its VestaHome.ini: the access point)
 
 // VestaHome's fine equalizer (2026-11-25, VestaCore veq): its gains from "eq" (flat - the coarse one is on), the music
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.19" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.20" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -284,11 +287,8 @@ static void ExeDir(wchar_t* dir)
     dir[n] = 0;
 }
 
-static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'd, NULL none
+static char* ReadPath(const wchar_t* path, int* len)   // a file under 64 KB; malloc'd (a byte more), NULL none
 {
-    wchar_t path[MAX_PATH];
-    ExeDir(path);
-    wcscat(path, name);
     HANDLE f = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return NULL;
@@ -303,17 +303,31 @@ static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'
     return d;
 }
 
-// ---- Android Auto over Wi-Fi, the probe (2026-12-03, aatcp.h): the button on our screen; the phone on the unit's
-// access point (VestaHome's Wi-Fi: "Точка доступа"), or the unit on the phone's hotspot (the phone: its gateway, tried
-// first), with Android Auto's developer "Start head unit server" (TCP 5277),
-// looked for while no phone is on the cable; its session the cable's own. Its video's rate logged every 10 s.
+static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'd, NULL none
+{
+    wchar_t path[MAX_PATH];
+    ExeDir(path);
+    wcscat(path, name);
+    return ReadPath(path, len);
+}
+
+// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the button on our screen (kept: AAWifi.on beside the exe). The
+// wireless start (2026-12-08, aawl.h, below): the unit's Bluetooth offers Android Auto's service, the phone told the
+// unit's access point joins it and connects. The probe: the phone on the unit's access point (VestaHome's Wi-Fi:
+// "Точка доступа"), or the unit on the phone's hotspot (the phone: its gateway, tried first), with Android Auto's
+// developer "Start head unit server" (TCP 5277), looked for while no phone is on the cable; its session the cable's
+// own. Its video's rate logged every 10 s.
 enum { WM_AAWIFI = WM_APP + 5, kWifiWaitMs = 700, kRateMs = 10000 };
+static const wchar_t* kWifiFlag = L"AAWifi.on";   // beside the exe: the button on (kept across starts)
 static volatile bool s_wifiWant;   // the button on (the UI's thread writes it)
 static volatile bool s_wifiOn;     // a session runs over Wi-Fi (the session's thread writes it)
 static AaRate        s_rate;       // its video (the session's thread)
 static volatile int  s_fedPushed, s_fedShown;   // the decoder's numbers since the last rate's line (Stats adds them)
 static const RECT    kWifi = { 520, 380, 780, 444 };
 static const wchar_t* kCableLine = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
+static const wchar_t* kWifiLine = L"Android Auto по Wi-Fi: включите в VestaHome «Точку доступа» (Wi-Fi) — телефон, "
+                                  L"подключённый к ГУ по Bluetooth, подключится сам";
+static HANDLE s_wlEv;   // set when a wireless phone's connection is taken (WlGive): the probe's pause cut short
 
 static void RateLog(const AaRate& p)   // the session's thread
 {
@@ -866,6 +880,18 @@ static void WifiLine(const wchar_t* line)   // our screen's line (a literal: the
     PostMessage(s_addon.self, WM_AAWIFI, (WPARAM)line, 0);
 }
 
+static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its session (the cable's own), the rate logged
+{
+    WifiLine(L"Телефон найден по Wi-Fi — подключаюсь");
+    AaLink link = { t, AaTcpRead, AaTcpWrite };
+    memset(&s_rate, 0, sizeof(s_rate));
+    s_fedPushed = s_fedShown = 0;
+    s_wifiOn = true;
+    Session(link, false);
+    s_wifiOn = false;
+    AaTcpClose(t);
+}
+
 static AaIp IniIp()   // the phone's address by hand: VestaAuto.ini beside the exe, "wifi_ip=192.168.1.150"
 {
     int len = 0;
@@ -908,9 +934,8 @@ static void WifiTry()
     if (i < 0) {
         if (s_misses++ % 12 == 0)
             WifiLogLooked(list, known, n, arpN, gwN, own, GetTickCount() - t0);
-        WifiLine(L"Телефон по Wi-Fi не найден. Подключите ГУ к точке доступа телефона (или телефон к точке ГУ), "
-                 L"в Android Auto (режим разработчика) — «Start head unit server»");
-        Sleep(3000);
+        WifiLine(kWifiLine);
+        WaitForSingleObject(s_wlEv, 3000);
         return;
     }
     s_misses = 0;
@@ -918,15 +943,173 @@ static void WifiTry()
     AaIpText(list[i], a);
     Log(L"AA Wi-Fi: телефон %S:%d отозвался за %lu мс (адрес %d из %d) - сеанс", a, AA_WIFI_PORT,
         GetTickCount() - t0, i + 1, n);
-    WifiLine(L"Телефон найден по Wi-Fi — подключаюсь");
-    AaLink link = { &t, AaTcpRead, AaTcpWrite };
-    memset(&s_rate, 0, sizeof(s_rate));
-    s_fedPushed = s_fedShown = 0;
-    s_wifiOn = true;
-    Session(link, false);
-    s_wifiOn = false;
-    AaTcpClose(&t);
+    TcpSession(&t);
     Sleep(2000);   // (the phone's server a moment to listen again)
+}
+
+// ---- wireless Android Auto (2026-12-08, the user: "добавляй бт для АА"; aawl.h, aabt.h): with the button on, the
+// unit's Bluetooth offers Android Auto's service; a paired phone opens RFCOMM to it and is told the unit's access point
+// (VestaHome's "Точка доступа": its name and password from VestaHome.ini, its MAC, the unit's address there); it joins
+// it and connects over TCP 5288 - the connection taken here, its session run by the cable's thread (one session at a
+// time). NOT YET SEEN ON THE UNIT: each step logged ("AA BT: ...").
+enum { kWlReadMs = 500, kWlRetryMs = 30000 };
+static CRITICAL_SECTION s_wlCs;
+static AaTcp            s_wlPhone = { ~0u, 1000 };   // a phone's connection taken, waiting for the cable's thread
+
+static bool WlTake(AaTcp* t)   // the cable's thread: the waiting phone's connection, if there is one
+{
+    EnterCriticalSection(&s_wlCs);
+    *t = s_wlPhone;
+    s_wlPhone.sock = ~0u;
+    LeaveCriticalSection(&s_wlCs);
+    return t->sock != ~0u;
+}
+
+static void WlGive(unsigned int listener)   // a phone's connection taken (none waiting yet) for the cable's thread
+{
+    AaTcp t = { ~0u, 1000 };   // (a read's second with nothing, as AOA1:)
+    if (s_wlPhone.sock != ~0u || !AaTcpAccept(listener, &t, 0))
+        return;
+    Log(L"AA BT: телефон подключился по TCP %d - сеанс", AAWL_PORT);
+    EnterCriticalSection(&s_wlCs);
+    s_wlPhone = t;
+    LeaveCriticalSection(&s_wlCs);
+    SetEvent(s_wlEv);
+}
+
+static void WlNet(AawlNet* net)   // what the phone is told (the password never logged)
+{
+    memset(net, 0, sizeof(*net));
+    AaIp own, mask;
+    int from, to, len = 0;
+    AaWifiNet(&own, &mask, &from, &to);
+    AaIpText(own, net->ip);
+    net->port = AAWL_PORT;
+    u8 mac[6];
+    if (AaAdapterMac(own, mac))
+        AawlMacText(mac, net->bssid);
+    wchar_t vh[MAX_PATH], path[MAX_PATH];
+    char* ini = NULL;
+    if (VThemeFindVh(vh)) {
+        _snwprintf(path, MAX_PATH, L"%sVestaHome.ini", vh);
+        path[MAX_PATH - 1] = 0;
+        ini = ReadPath(path, &len);
+    }
+    if (ini)
+        ini[len] = 0;
+    bool keyed = ini && AawlApConf(ini, net->ssid, net->key);
+    free(ini);
+    wchar_t bssid[40] = L"не найден: точка ГУ выключена?";
+    if (net->bssid[0])
+        _snwprintf(bssid, 39, L"%S", net->bssid);
+    Log(L"AA BT: сообщаю телефону точку ГУ \"%S\" (BSSID %s), адрес ГУ %S:%d%s", net->ssid, bssid, net->ip,
+        net->port, keyed ? L"" : L" - НЕТ ПАРОЛЯ ТОЧКИ в VestaHome.ini");
+}
+
+static void WlSend(const AaBuf& b)
+{
+    if (b.n && !AaBtWrite(b.p, b.n))
+        Log(L"AA BT: не отправлено телефону (%d байт)", b.n);
+}
+
+static void WlNoteLog(const AawlNote& n)
+{
+    if (n.id == AAWL_INFO_REQUEST)
+        Log(L"AA BT: телефон спросил сеть - ответил");
+    else if (n.id == AAWL_START_RESPONSE)
+        Log(L"AA BT: телефон: ответ на старт %d, его адрес %S", n.status, n.ip[0] ? n.ip : "-");
+    else if (n.id == AAWL_CONNECT_STATUS)
+        Log(L"AA BT: телефон: подключение к точке ГУ - %d (0: есть)", n.status);
+    else if (n.id != AAWL_PING_REQUEST)
+        Log(L"AA BT: сообщение телефона %d (не ждали)", n.id);
+}
+
+static void WlChannel(unsigned int listener)   // the phone's channel open: its messages answered while it lasts
+{
+    static AawlIn in;   // (big: not on the stack)
+    static u8     body[AAWL_ROOM];
+    u8   room[512], buf[256];
+    AaBuf b;
+    AawlNet net;
+    WlNet(&net);
+    AaInit(&b, room, sizeof(room));
+    AawlStartRequest(&b, net);
+    WlSend(b);
+    in.n = 0;
+    for (int n; (n = AaBtRead(buf, sizeof(buf), kWlReadMs)) >= 0; WlGive(listener)) {
+        if (!AawlPut(&in, buf, n))
+            Log(L"AA BT: сообщение телефона длиннее %d байт - отброшено", AAWL_ROOM);
+        int id, len;
+        while (AawlTake(&in, &id, body, &len)) {
+            AawlNote note;
+            AaInit(&b, room, sizeof(room));
+            AawlAnswer(net, id, body, len, &b, &note);
+            WlNoteLog(note);
+            WlSend(b);
+        }
+    }
+    Log(L"AA BT: телефон закрыл канал");
+}
+
+static DWORD WINAPI WlThread(void*)
+{
+    static AaBtApi api;
+    if (!AaBtLoad(&api)) {
+        Log(L"AA BT: нет btapi.dll (или в нём нет нужных вызовов) - беспроводной запуск Android Auto не работает");
+        return 0;
+    }
+    AaTcp l = { ~0u, 0 };
+    bool up = false;
+    for (;;) {
+        if (!s_wifiWant) {   // (the button off: the service and the port let go)
+            if (up)
+                Log(L"AA BT: служба Android Auto снята");
+            AaBtStop();
+            AaTcpClose(&l);
+            up = false;
+            Sleep(1000);
+            continue;
+        }
+        if (!up) {
+            if (l.sock == ~0u && AaTcpStart())
+                l.sock = AaTcpListen(AAWL_PORT);
+            up = l.sock != ~0u && AaBtServe(&api, Log);
+            if (!up) {
+                Log(L"AA BT: служба не поднялась (TCP %d %s) - снова через 30 с", AAWL_PORT,
+                    l.sock != ~0u ? L"слушаю" : L"не открыт");
+                Sleep(kWlRetryMs);
+                continue;
+            }
+        }
+        int r = AaBtWait(1000);
+        WlGive(l.sock);   // (the phone back over TCP without the channel: taken too)
+        if (r > 0)
+            WlChannel(l.sock);
+        if (r != 0)   // (the channel over, or refused: served anew)
+            up = false;
+    }
+}
+
+static void WifiFlag(bool on)   // the button's state kept beside the exe
+{
+    wchar_t path[MAX_PATH];
+    ExeDir(path);
+    wcscat(path, kWifiFlag);
+    if (!on) {
+        DeleteFile(path);
+        return;
+    }
+    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+}
+
+static bool WifiFlagged()
+{
+    wchar_t path[MAX_PATH];
+    ExeDir(path);
+    wcscat(path, kWifiFlag);
+    return GetFileAttributes(path) != 0xFFFFFFFF;
 }
 
 static DWORD WINAPI AaThread(void*)
@@ -934,8 +1117,11 @@ static DWORD WINAPI AaThread(void*)
     for (;;) {
         HANDLE h = s_cable ? CreateFile(L"AOA1:", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL)
                            : INVALID_HANDLE_VALUE;
-        if (h == INVALID_HANDLE_VALUE) {   // no phone on the cable: over Wi-Fi if the probe's button is on
-            if (s_wifiWant)
+        AaTcp t;
+        if (h == INVALID_HANDLE_VALUE) {   // no phone on the cable: over Wi-Fi if the button is on
+            if (WlTake(&t))   // (a wireless phone, taken by WlThread)
+                TcpSession(&t);
+            else if (s_wifiWant)
                 WifiTry();
             else
                 Sleep(1000);
@@ -1025,7 +1211,7 @@ static void PaintIdle(HDC dc)
     DrawText(dc, L"Назад", -1, &b, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     FillRect(dc, &kWifi, btn);   // the probe's button (VestaAuto's own setting, not VestaHome's bottom bar)
     RECT w = { kWifi.left, kWifi.top + 12, kWifi.right, kWifi.bottom };
-    DrawText(dc, s_wifiWant ? L"Android Auto по Wi-Fi\n(проба): вкл" : L"Android Auto по Wi-Fi\n(проба): выкл", -1, &w,
+    DrawText(dc, s_wifiWant ? L"Android Auto\nпо Wi-Fi: вкл" : L"Android Auto\nпо Wi-Fi: выкл", -1, &w,
              DT_CENTER | DT_WORDBREAK);
     DeleteObject(bg);
     DeleteObject(btn);
@@ -1125,11 +1311,12 @@ static void Stats()   // the video's numbers into the log while it shows
         st.shown, st.shown / 2, st.latAvg, st.latMax, st.cpu, st.bus, st.qos);
 }
 
-static void WifiToggle()   // the probe's button: the cable's thread looks for the phone on Wi-Fi too, or no more
+static void WifiToggle()   // the button: Bluetooth's service and the probe's looks on Wi-Fi, or no more
 {
     s_wifiWant = !s_wifiWant;
-    Log(L"AA Wi-Fi: проба %s", s_wifiWant ? L"включена - ищу телефон у точки ГУ" : L"выключена");
-    wcscpy(s_line, s_wifiWant ? L"Android Auto по Wi-Fi (проба): ищу телефон у точки доступа ГУ…" : kCableLine);
+    WifiFlag(s_wifiWant);
+    Log(L"AA Wi-Fi: %s", s_wifiWant ? L"включено - служба Bluetooth и поиск телефона у точки ГУ" : L"выключено");
+    wcscpy(s_line, s_wifiWant ? kWifiLine : kCableLine);
     InvalidateRect(s_own, NULL, FALSE);
 }
 
@@ -1351,7 +1538,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     s_aa = (AaSession*)malloc(sizeof(AaSession));
     if (!s_addon.self || !s_own || !s_video || !s_aa)
         return 1;
+    InitializeCriticalSection(&s_wlCs);
+    s_wlEv = CreateEvent(NULL, FALSE, FALSE, NULL);
+    s_wifiWant = WifiFlagged();
+    if (s_wifiWant)
+        wcscpy(s_line, kWifiLine);
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
+    CloseHandle(CreateThread(NULL, 0, WlThread, NULL, 0, NULL));
     Log(L"=== VestaAuto %s запущен", kVer);
     SupportCheck();   // (GStreamer loaded at the first mode: its 0.7 s and memory)
     int flat[EQ_BANDS] = { 0 };

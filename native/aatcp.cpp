@@ -1,6 +1,7 @@
 // aatcp.cpp - Android Auto over Wi-Fi, the probe (aatcp.h)
 #include <winsock2.h>
 #include <windows.h>
+#include <iptypes.h>
 #include <stdio.h>
 #include <string.h>
 #include "aatcp.h"
@@ -49,15 +50,26 @@ void AaIpText(AaIp ip, char* out)
               (unsigned)(ip & 255));
 }
 
-AaIp AaIniIp(const char* text, const char* key)
+bool AaIniText(const char* text, const char* key, char* out, int cap)
 {
     size_t kl = strlen(key);
-    for (const char* l = text; l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
-        AaIp ip;
-        if (!strncmp(l, key, kl) && l[kl] == '=' && AaParseIp(l + kl + 1, &ip))
-            return ip;
-    }
-    return 0;
+    out[0] = 0;
+    for (const char* l = text; l; l = strchr(l, '\n'), l = l ? l + 1 : NULL)
+        if (!strncmp(l, key, kl) && l[kl] == '=') {
+            int n = 0;
+            for (const char* v = l + kl + 1; *v && *v != '\r' && *v != '\n' && n < cap - 1; v++)
+                out[n++] = *v;
+            out[n] = 0;
+            return true;
+        }
+    return false;
+}
+
+AaIp AaIniIp(const char* text, const char* key)
+{
+    char v[40];
+    AaIp ip;
+    return AaIniText(text, key, v, sizeof(v)) && AaParseIp(v, &ip) ? ip : 0;
 }
 
 static int Add(AaIp ip, AaIp* out, int n, int cap)   // ip appended unless there already: the new count
@@ -230,6 +242,14 @@ static int Round(const AaIp* ips, int k, int port, int waitMs, unsigned int* won
     return found;
 }
 
+static void Tune(unsigned int sock)   // a session's socket
+{
+    BOOL on = TRUE;   // (the touches at once, not gathered)
+    setsockopt((SOCKET)sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof(on));
+    int room = 65536;   // (the video's bursts)
+    setsockopt((SOCKET)sock, SOL_SOCKET, SO_RCVBUF, (const char*)&room, sizeof(room));
+}
+
 int AaTcpFind(AaTcp* t, const AaIp* ips, int n, int port, int batch, int waitMs)
 {
     t->sock = ~0u;
@@ -237,14 +257,43 @@ int AaTcpFind(AaTcp* t, const AaIp* ips, int n, int port, int batch, int waitMs)
     for (int at = 0; at < n; at += batch) {
         int found = Round(ips + at, n - at < batch ? n - at : batch, port, waitMs, &t->sock);
         if (found >= 0) {
-            BOOL on = TRUE;   // (the touches at once, not gathered)
-            setsockopt((SOCKET)t->sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof(on));
-            int room = 65536;   // (the video's bursts)
-            setsockopt((SOCKET)t->sock, SOL_SOCKET, SO_RCVBUF, (const char*)&room, sizeof(room));
+            Tune(t->sock);
             return at + found;
         }
     }
     return -1;
+}
+
+unsigned int AaTcpListen(int port)
+{
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons((u_short)port);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (s != INVALID_SOCKET && (bind(s, (sockaddr*)&a, sizeof(a)) != 0 || listen(s, 2) != 0)) {
+        closesocket(s);
+        s = INVALID_SOCKET;
+    }
+    return s == INVALID_SOCKET ? ~0u : (unsigned int)s;
+}
+
+bool AaTcpAccept(unsigned int listener, AaTcp* t, int waitMs)
+{
+    t->sock = ~0u;
+    if (listener == ~0u || Ready(listener, false, waitMs) <= 0)
+        return false;
+    SOCKET s = accept((SOCKET)listener, NULL, NULL);
+    u_long nb = 1;   // (as AaTcpFind's: AaTcpRead / AaTcpWrite wait with select)
+    if (s == INVALID_SOCKET || ioctlsocket(s, FIONBIO, &nb) != 0) {
+        if (s != INVALID_SOCKET)
+            closesocket(s);
+        return false;
+    }
+    t->sock = (unsigned int)s;
+    Tune(t->sock);
+    return true;
 }
 
 int AaTcpRead(void* ctx, u8* buf, int cap)
@@ -387,4 +436,35 @@ int AaArpTable(AaIp* out, int cap)
 int AaGateways(AaIp* out, int cap)
 {
     return Table("GetIpForwardTable", AaRoutes, out, cap);
+}
+
+bool AaMacOf(const void* adapters, AaIp own, u8* mac)
+{
+    for (const IP_ADAPTER_INFO* a = (const IP_ADAPTER_INFO*)adapters; a; a = a->Next)
+        for (const IP_ADDR_STRING* s = &a->IpAddressList; s; s = s->Next) {
+            AaIp ip;
+            if (a->AddressLength == 6 && AaParseIp(s->IpAddress.String, &ip) && ip == own) {
+                memcpy(mac, a->Address, 6);
+                return true;
+            }
+        }
+    return false;
+}
+
+typedef DWORD (WINAPI* GetAdaptersFn)(IP_ADAPTER_INFO* list, ULONG* size);
+
+bool AaAdapterMac(AaIp own, u8* mac)
+{
+    static IP_ADAPTER_INFO s_list[8];
+    HMODULE dll = LoadLibrary(L"iphlpapi.dll");
+#ifdef UNDER_CE
+    GetAdaptersFn get = dll ? (GetAdaptersFn)GetProcAddress(dll, L"GetAdaptersInfo") : NULL;
+#else
+    GetAdaptersFn get = dll ? (GetAdaptersFn)GetProcAddress(dll, "GetAdaptersInfo") : NULL;
+#endif
+    ULONG size = sizeof(s_list);
+    bool ok = get && get(s_list, &size) == NO_ERROR && AaMacOf(s_list, own, mac);
+    if (dll)
+        FreeLibrary(dll);
+    return ok;
 }

@@ -14,8 +14,8 @@ cd /d "%~dp0"
 set CORE=%~dp0..\..\VestaCore
 if not exist "%CORE%\vhap.cpp" set CORE=%~dp0..\core
 echo === VestaCore: %CORE%
-set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aasound.cpp aasplash.cpp resample.cpp aaqr.cpp ..\third_party\qrcodegen\qrcodegen.c aaproto.cpp aatls.cpp aatcp.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp" "%CORE%\vlicense.cpp" "%CORE%\vnav.cpp" "%CORE%\veq.cpp"
-set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aasound.obj aasplash.obj resample.obj aaqr.obj qrcodegen.obj aaproto.obj aatls.obj aatcp.obj vhap.obj vlogdir.obj vlogfile.obj vlicense.obj vnav.obj veq.obj
+set SRC=vestaauto.cpp gstfeed.cpp h264au.cpp aasession.cpp aasound.cpp aasplash.cpp resample.cpp aaqr.cpp ..\third_party\qrcodegen\qrcodegen.c aaproto.cpp aatls.cpp aatcp.cpp aawl.cpp aabt.cpp "%CORE%\vhap.cpp" "%CORE%\vlogdir.cpp" "%CORE%\vlogfile.cpp" "%CORE%\vlicense.cpp" "%CORE%\vnav.cpp" "%CORE%\veq.cpp" "%CORE%\vtheme.cpp"
+set OBJS=vestaauto.obj gstfeed.obj h264au.obj aasession.obj aasound.obj aasplash.obj resample.obj aaqr.obj qrcodegen.obj aaproto.obj aatls.obj aatcp.obj aawl.obj aabt.obj vhap.obj vlogdir.obj vlogfile.obj vlicense.obj vnav.obj veq.obj vtheme.obj
 set BR=..\third_party\bearssl-0.6
 if not exist obj\arm mkdir obj\arm
 if not exist obj\pc  mkdir obj\pc
@@ -53,6 +53,8 @@ call .\test_aaproto.bat || goto fail
 call .\test_aatls.bat || goto fail
 call .\test_aasession.bat || goto fail
 call .\test_aatcp.bat || goto fail
+call .\test_aawl.bat || goto fail
+call .\test_aabt.bat || goto fail
 call .\test_aasound.bat || goto fail
 call .\test_aaqr.bat || goto fail
 call .\test_aasplash.bat || goto fail

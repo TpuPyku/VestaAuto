@@ -13,6 +13,8 @@ enum { AA_WIFI_PORT = 5277, AA_TCP_BATCH = 16, AA_TCP_WRITE_MS = 3000, AA_WIFI_M
 // "192.168.1.1" (spaces before it and anything after it allowed) - false: not an address
 bool AaParseIp(const char* s, AaIp* ip);
 void AaIpText(AaIp ip, char* out);   // out: 16 bytes
+// key=text in an ini's text: the value to its line's end into out (cut at cap - 1); false - no such key (out "")
+bool AaIniText(const char* text, const char* key, char* out, int cap);
 // key=address in an ini's text (VestaAuto.ini beside the exe: "wifi_ip=192.168.1.150", the phone's address by hand);
 // 0 - none
 AaIp AaIniIp(const char* text, const char* key);
@@ -49,6 +51,11 @@ int  AaTcpFind(AaTcp* t, const AaIp* ips, int n, int port, int batch, int waitMs
 int  AaTcpRead(void* t, u8* buf, int cap);         // AaLink's: > 0 bytes, 0 nothing within waitMs, < 0 gone
 bool AaTcpWrite(void* t, const u8* buf, int len);  // all of it within AA_TCP_WRITE_MS - false: gone
 void AaTcpClose(AaTcp* t);
+// The unit the server (wireless Android Auto, aawl.h: the phone connects to the unit): a socket listening on port on
+// every address (0: any port); ~0u - none (the port taken)
+unsigned int AaTcpListen(int port);
+// A connection taken within waitMs: true, t->sock it (as AaTcpFind's: no delay, a big read room); false - t->sock none
+bool AaTcpAccept(unsigned int listener, AaTcp* t, int waitMs);
 
 // ---- the unit's access point (the registry: Comm\ConnectionSharing, its private interface's TCPIP; the firmware's
 // 192.168.1.1/24, .100-.199 when not there) and its ARP table (iphlpapi.dll's GetIpNetTable, loaded at run time)
@@ -56,5 +63,9 @@ void AaTcpClose(AaTcp* t);
 void AaWifiNet(AaIp* own, AaIp* mask, int* from, int* to, void* root = 0);
 int  AaArpTable(AaIp* out, int cap);   // -1: no iphlpapi / GetIpNetTable
 int  AaGateways(AaIp* out, int cap);   // the unit's default routes' next hops (GetIpForwardTable); -1: none to ask
+// The MAC of the unit's adapter that has the address own (the access point's: the BSSID told to the phone), through
+// iphlpapi's GetAdaptersInfo (loaded at run time); false - none
+bool AaAdapterMac(AaIp own, u8* mac);
+bool AaMacOf(const void* adapters, AaIp own, u8* mac);   // the same in an IP_ADAPTER_INFO list (pure)
 
 #endif
