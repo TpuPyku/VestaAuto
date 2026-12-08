@@ -17,13 +17,32 @@ struct PcmOut {
     int      cap[kPcmSlots];
     int      next;       // the slot the next piece goes to (the oldest one out)
     int      dropped;    // pieces dropped since PcmOpen
+    int      bps;        // bytes a second
+    int      leadMs;     // the lead (PcmSetLead), 0 none
+    bool     held;       // waveOut paused till the lead is queued
 };
+
+// The lead (the tester 2026-12-08: Android Auto over Wi-Fi stuttered - the stream stops up to 0.7 s at times, a queue
+// played as it comes runs dry): the sound held at the start and whenever the queue ran dry, till leadMs are queued.
+// Before a piece: held (or not); after it, with queuedMs waiting: still held (or not). Pure.
+inline bool PcmHoldBefore(bool held, int queued, int leadMs)
+{
+    return leadMs > 0 && (held || queued == 0);
+}
+
+inline bool PcmHoldAfter(bool held, int queuedMs, int leadMs)
+{
+    return held && queuedMs < leadMs;
+}
 
 // waveOut (WAVE_MAPPER) for 16-bit PCM; false - no device (closed then).
 bool PcmOpen(PcmOut* o, int rate, int channels);
 // A piece queued; false - dropped (the queue full for kPcmWaitMs, no memory, or closed).
 bool PcmPlay(PcmOut* o, const BYTE* pcm, int len);
 int  PcmQueued(const PcmOut* o);   // pieces not played yet
+int  PcmQueuedMs(const PcmOut* o);   // ... their length
+void PcmSetLead(PcmOut* o, int ms);  // the lead from now on (0 - none: played as it comes)
+void PcmFlush(PcmOut* o);            // the stream's end: a held tail played
 // Stopped at once, all freed (a closed one - nothing).
 void PcmClose(PcmOut* o);
 

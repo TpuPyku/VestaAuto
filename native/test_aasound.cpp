@@ -51,6 +51,43 @@ int main()
     Check(PcmPlay(&o, s_second, 3200) && PcmQueued(&o) == 1, "a played buffer used again");
     PcmClose(&o);
 
+    // the lead over Wi-Fi (the tester 2026-12-08: the sound stuttered; the stream's gaps up to 0.7 s): the sound held
+    // till kept enough, held again when the queue ran dry
+    Check(!PcmHoldBefore(false, 0, 0) && !PcmHoldBefore(true, 0, 0), "no lead (USB): never held");
+    Check(PcmHoldBefore(false, 0, 600), "a lead, nothing queued (the start, a dry queue): held");
+    Check(!PcmHoldBefore(false, 1, 600), "a lead, something still playing: played on");
+    Check(PcmHoldBefore(true, 3, 600), "held stays held before the piece");
+    Check(PcmHoldAfter(true, 599, 600) && !PcmHoldAfter(true, 600, 600), "held till the lead is queued");
+    Check(!PcmHoldAfter(false, 0, 600), "played on stays played on");
+
+    Check(PcmOpen(&o, 16000, 1), "open with a lead (16 kHz mono)");
+    PcmSetLead(&o, 300);
+    PcmPlay(&o, s_second, 3200);
+    PcmPlay(&o, s_second, 3200);
+    Check(o.held && PcmQueuedMs(&o) == 200, "0.2 s of a 0.3 s lead: held, nothing played");
+    Sleep(300);
+    Check(PcmQueued(&o) == 2, "... still waiting while held");
+    PcmPlay(&o, s_second, 3200);
+    Check(!o.held, "0.3 s queued: played");
+    Sleep(600);
+    Check(PcmQueued(&o) == 0, "played out");
+    PcmPlay(&o, s_second, 3200);
+    Check(o.held, "the queue ran dry: held again to refill");
+    PcmFlush(&o);
+    Check(!o.held, "the stream's end: its tail played");
+    Sleep(300);
+    Check(PcmQueued(&o) == 0, "... and played out");
+    PcmClose(&o);
+    Check(PcmHoldBefore(false, 0, 1), "the least lead counts");
+    Check(PcmQueuedMs(&o) == 0, "closed: nothing queued, 0 ms");
+    Check(PcmOpen(&o, 8000, 1), "open at 8 kHz mono (16000 bytes a second)");
+    Check(PcmQueuedMs(&o) == 0, "the free slots count for nothing");
+    PcmSetLead(&o, 5000);
+    for (int i = 0; i < 10; i++)
+        PcmPlay(&o, s_second, 1600);   // (held: 10 x 0.1 s, none played)
+    Check(PcmQueuedMs(&o) == 1000, "a held second: 1000 ms exactly");
+    PcmClose(&o);
+
     // the microphone: the unit's input 1 (sheet 19: 0 silent, 1 has sound), the mapper when there is no second one
     Check(MicDevice(5) == 1 && MicDevice(2) == 1, "several inputs: device 1");
     Check(MicDevice(1) == WAVE_MAPPER && MicDevice(0) == WAVE_MAPPER, "one input or none: the mapper");

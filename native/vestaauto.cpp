@@ -23,7 +23,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.18" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.19" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -356,6 +356,8 @@ static bool   s_speech;   // a prompt's "voice on=1" sent, its "on=0" not yet
 // The music at the unit's own rate (2026-11-17, the user: "через АА работает хуже чем через БТ"): the phone's 48 kHz
 // turned into 44.1 kHz here (resample.cpp), as VestaHome's player plays, not by the system's crude conversion.
 enum { kMediaOut = 44100, kRsFrames = 4096 };
+// The sound's lead over Wi-Fi (the tester's log 2026-12-07: the stream's gaps mostly 0.1-0.5 s, up to 0.73 s)
+enum { kWifiLeadMs = 600 };
 static Resampler s_rs;
 static bool      s_rsReady;
 static short     s_rsOut[(kRsFrames + 64) * 2];
@@ -385,6 +387,8 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
     if (event != AA_SOUND_DATA) {
         if (media && event == AA_SOUND_START)
             s_rsReady = false;   // (a new stream: no tail of the last)
+        if (event == AA_SOUND_STOP)
+            PcmFlush(&o);   // (a tail held for the lead: played)
         PostMessage(s_addon.self, WM_AASOUND, ch, event == AA_SOUND_START);
         return;
     }
@@ -392,6 +396,8 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
         Log(L"AA: звук канала %d - waveOut не открылся", ch);
         return;
     }
+    if (!o.leadMs && s_wifiOn)   // (Wi-Fi's gaps: aasound.h PcmHoldBefore; the cable - played as it comes)
+        PcmSetLead(&o, kWifiLeadMs);
     if (media)
         MediaPlay(o, pcm, len);
     else
