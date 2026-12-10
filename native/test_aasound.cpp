@@ -57,8 +57,12 @@ int main()
     Check(PcmHoldBefore(false, 0, 600), "a lead, nothing queued (the start, a dry queue): held");
     Check(!PcmHoldBefore(false, 1, 600), "a lead, something still playing: played on");
     Check(PcmHoldBefore(true, 3, 600), "held stays held before the piece");
-    Check(PcmHoldAfter(true, 599, 600) && !PcmHoldAfter(true, 600, 600), "held till the lead is queued");
-    Check(!PcmHoldAfter(false, 0, 600), "played on stays played on");
+    Check(PcmHoldAfter(true, 599, 600, 1) && !PcmHoldAfter(true, 600, 600, 1), "held till the lead is queued");
+    Check(!PcmHoldAfter(false, 0, 600, 0), "played on stays played on");
+    // (the tester 2026-12-10: over Wi-Fi the sound late up to 10 s at a track's change) small pieces fill every slot
+    // short of the lead: held, no buffer ever done - each piece after waited and dropped
+    Check(!PcmHoldAfter(true, 100, 600, kPcmSlots), "every slot queued: played, short of the lead too");
+    Check(PcmHoldAfter(true, 100, 600, kPcmSlots - 1), "a slot free: still held");
 
     Check(PcmOpen(&o, 16000, 1), "open with a lead (16 kHz mono)");
     PcmSetLead(&o, 300);
@@ -86,6 +90,40 @@ int main()
     for (int i = 0; i < 10; i++)
         PcmPlay(&o, s_second, 1600);   // (held: 10 x 0.1 s, none played)
     Check(PcmQueuedMs(&o) == 1000, "a held second: 1000 ms exactly");
+    PcmClose(&o);
+
+    Check(PcmOpen(&o, 8000, 1), "small pieces, a long lead");
+    PcmSetLead(&o, 5000);
+    for (int i = 0; i < kPcmSlots; i++)
+        PcmPlay(&o, s_second, 160);   // (16 x 10 ms)
+    Check(!o.held, "every slot queued: played short of the lead");
+    Check(PcmPlay(&o, s_second, 160) && o.dropped == 0, "... so the next piece is taken, not dropped");
+    PcmClose(&o);
+
+    // the sound's numbers for the log (PcmTake: since the last take)
+    Check(PcmOpen(&o, 16000, 1), "numbers: open");
+    PcmSetLead(&o, 300);
+    PcmPlay(&o, s_second, 3200);
+    Sleep(250);
+    PcmPlay(&o, s_second, 3200);
+    PcmPlay(&o, s_second, 3200);
+    PcmStat st;
+    PcmTake(&o, &st);
+    Check(st.pieces == 3 && st.holds == 1 && st.dropped == 0, "3 pieces, held once");
+    Check(st.heldMs >= 200 && st.heldMs < 1000 && st.heldMax == st.heldMs, "held about 250 ms");
+    PcmTake(&o, &st);
+    Check(st.pieces == 0 && st.holds == 0 && st.heldMs == 0 && st.heldMax == 0, "taken: counted afresh");
+    PcmClose(&o);
+    Check(PcmOpen(&o, 16000, 1), "dropped: open");
+    for (int i = 0; i < kPcmSlots; i++)
+        PcmPlay(&o, s_second, 32000);   // (16 x 1 s: the next one waits kPcmWaitMs and is dropped)
+    PcmPlay(&o, s_second, 32000);
+    PcmPlay(&o, s_second, 32000);
+    PcmTake(&o, &st);
+    Check(st.dropped == 2 && o.dropped == 2, "2 dropped");
+    PcmPlay(&o, s_second, 32000);
+    PcmTake(&o, &st);
+    Check(st.dropped == 1 && o.dropped == 3, "1 dropped since the take");
     PcmClose(&o);
 
     // the microphone: the unit's input 1 (sheet 19: 0 silent, 1 has sound), the mapper when there is no second one

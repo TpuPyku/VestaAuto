@@ -20,19 +20,32 @@ struct PcmOut {
     int      bps;        // bytes a second
     int      leadMs;     // the lead (PcmSetLead), 0 none
     bool     held;       // waveOut paused till the lead is queued
+    DWORD    heldAt;     // ... since then (its tick)
+    int      pieces, holds;              // since the last PcmTake: pieces queued, times held
+    DWORD    heldMs, heldMax;            // ... held in all, the longest
+    int      droppedTaken;               // dropped at the last PcmTake
 };
+
+// The sound's numbers since the last take (the log's line every 10 s; the tester 2026-12-10: over Wi-Fi the sound late
+// up to 10 s at a track's change - where it waits): counted afresh after.
+struct PcmStat {
+    int   pieces, holds, dropped, queuedMs;
+    DWORD heldMs, heldMax;
+};
+void PcmTake(PcmOut* o, PcmStat* s);
 
 // The lead (the tester 2026-12-08: Android Auto over Wi-Fi stuttered - the stream stops up to 0.7 s at times, a queue
 // played as it comes runs dry): the sound held at the start and whenever the queue ran dry, till leadMs are queued.
-// Before a piece: held (or not); after it, with queuedMs waiting: still held (or not). Pure.
+// Before a piece: held (or not); after it, with queuedMs (queued pieces) waiting: still held (or not) - every slot
+// queued plays short of the lead too (2026-12-10: small pieces filled them, held, no buffer ever done). Pure.
 inline bool PcmHoldBefore(bool held, int queued, int leadMs)
 {
     return leadMs > 0 && (held || queued == 0);
 }
 
-inline bool PcmHoldAfter(bool held, int queuedMs, int leadMs)
+inline bool PcmHoldAfter(bool held, int queuedMs, int leadMs, int queued)
 {
-    return held && queuedMs < leadMs;
+    return held && queuedMs < leadMs && queued < kPcmSlots;
 }
 
 // waveOut (WAVE_MAPPER) for 16-bit PCM; false - no device (closed then).

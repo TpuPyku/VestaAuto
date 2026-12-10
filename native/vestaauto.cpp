@@ -26,7 +26,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.21" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.22" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -329,6 +329,8 @@ static const wchar_t* kWifiLine = L"Android Auto по Wi-Fi: включите в
                                   L"подключённый к ГУ по Bluetooth, подключится сам";
 static HANDLE s_wlEv;   // set when a wireless phone's connection is taken (WlGive): the probe's pause cut short
 
+static void SoundLog();   // (the sound's numbers: after s_pcm)
+
 static void RateLog(const AaRate& p)   // the session's thread
 {
     int fps, kbps;
@@ -338,6 +340,7 @@ static void RateLog(const AaRate& p)   // the session's thread
     Log(L"AA Wi-Fi: за %lu мс кадров %d (%d.%d к/с), %d кбит/с, наибольший перерыв %lu мс; декодеру подано %d, "
         L"показано %d (потеряно %d)", p.last - p.start, p.aus, fps / 10, fps % 10, kbps, p.gapMax, pushed, shown,
         pushed - shown);
+    SoundLog();
 }
 
 static int AoaRead(void* h, u8* buf, int cap)   // AOA1: gives 0 after 1 s with nothing, fails when the phone is gone
@@ -365,6 +368,19 @@ static void OnVideo(void*, const u8* au, int len)
 // ("sound"); the speech (navigation prompts): the radio turned down while it speaks ("voice", plugin-api.md 7.2)
 
 static PcmOut s_pcm[AA_CHANNELS];
+
+// The music's line beside the video's every 10 s over Wi-Fi (the tester 2026-12-10: the sound late up to 10 s at a
+// track's change - is it ours: held for the lead, dropped, or the phone sent nothing)
+static void SoundLog()   // the session's thread (the sound's too)
+{
+    PcmOut& o = s_pcm[AA_CH_MEDIA];
+    if (!o.h)
+        return;
+    PcmStat st;
+    PcmTake(&o, &st);
+    Log(L"AA звук: кусков %d, в очереди %d мс, пауз на запас %d (%lu мс, наибольшая %lu мс)%s, выброшено %d",
+        st.pieces, st.queuedMs, st.holds, st.heldMs, st.heldMax, o.held ? L", сейчас пауза" : L"", st.dropped);
+}
 static bool   s_speech;   // a prompt's "voice on=1" sent, its "on=0" not yet
 
 // The music at the unit's own rate (2026-11-17, the user: "через АА работает хуже чем через БТ"): the phone's 48 kHz

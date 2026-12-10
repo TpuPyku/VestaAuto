@@ -52,10 +52,18 @@ void PcmSetLead(PcmOut* o, int ms)
 static void Hold(PcmOut* o, bool held)   // waveOut paused or played on, as it changes
 {
     if (held != o->held && o->h) {
-        if (held)
+        DWORD now = GetTickCount();
+        if (held) {
             waveOutPause(o->h);
-        else
+            o->heldAt = now;
+            o->holds++;
+        } else {
             waveOutRestart(o->h);
+            DWORD d = now - o->heldAt;
+            o->heldMs += d;
+            if (d > o->heldMax)
+                o->heldMax = d;
+        }
     }
     o->held = held;
 }
@@ -105,8 +113,22 @@ bool PcmPlay(PcmOut* o, const BYTE* pcm, int len)
     waveOutPrepareHeader(o->h, &w, sizeof(w));
     waveOutWrite(o->h, &w, sizeof(w));
     o->next = (i + 1) % kPcmSlots;
-    Hold(o, PcmHoldAfter(o->held, PcmQueuedMs(o), o->leadMs));
+    o->pieces++;
+    Hold(o, PcmHoldAfter(o->held, PcmQueuedMs(o), o->leadMs, PcmQueued(o)));
     return true;
+}
+
+void PcmTake(PcmOut* o, PcmStat* s)
+{
+    s->pieces = o->pieces;
+    s->holds = o->holds;
+    s->dropped = o->dropped - o->droppedTaken;
+    s->queuedMs = PcmQueuedMs(o);
+    s->heldMs = o->heldMs;
+    s->heldMax = o->heldMax;
+    o->pieces = o->holds = 0;
+    o->heldMs = o->heldMax = 0;
+    o->droppedTaken = o->dropped;
 }
 
 void PcmClose(PcmOut* o)
