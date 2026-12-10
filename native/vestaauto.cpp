@@ -1024,6 +1024,24 @@ static void WlNoteLog(const AawlNote& n)
         Log(L"AA BT: сообщение телефона %d (не ждали)", n.id);
 }
 
+// The phone's channel open: VestaHome asked for its access point ("Настройки → Wi-Fi → Для Android Auto", the user
+// 2026-12-10; down a minute after the channel closes), up to 20 s for it - its address on the adapter (AaAdapterMac).
+enum { kWlApWaitMs = 20000 };
+static void WlApWait()
+{
+    VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=1");
+    AaIp own, mask;
+    int from, to;
+    u8 mac[6];
+    AaWifiNet(&own, &mask, &from, &to);
+    DWORD t0 = GetTickCount();
+    while (!AaAdapterMac(own, mac) && GetTickCount() - t0 < kWlApWaitMs)
+        Sleep(500);
+    if (GetTickCount() - t0 >= 1000)
+        Log(L"AA BT: точка ГУ %s за %lu мс", AaAdapterMac(own, mac) ? L"поднялась" : L"не поднялась",
+            GetTickCount() - t0);
+}
+
 static void WlChannel(unsigned int listener)   // the phone's channel open: its messages answered while it lasts
 {
     static AawlIn in;   // (big: not on the stack)
@@ -1031,6 +1049,7 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
     u8   room[512], buf[256];
     AaBuf b;
     AawlNet net;
+    WlApWait();
     WlNet(&net);
     AaInit(&b, room, sizeof(room));
     AawlStartRequest(&b, net);
@@ -1049,6 +1068,7 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
         }
     }
     Log(L"AA BT: телефон закрыл канал");
+    VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=0");   // (VestaHome: the access point down a minute later)
 }
 
 static DWORD WINAPI WlThread(void*)
