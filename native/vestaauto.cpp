@@ -115,6 +115,7 @@ static void HoldCable(bool on)
 }
 
 static bool SplashStart();
+static void AaHold(bool on);
 
 // The UI thread's step now (2026-11-18: the window hung once after "экран убран" and the session never closed - the
 // watchdog below logs where it stands when it stops answering).
@@ -253,9 +254,12 @@ static void Receive(const wchar_t* cmd)
             AaSetNight(s_aa, s_night);
     } else if ((!wcsncmp(cmd, L"gps", 3) || !wcsncmp(cmd, L"car", 3)) && VhapField(cmd, L"speed", v, 8)) {
         s_speed = _wtoi(v);
+    } else if (!wcsncmp(cmd, L"aa.hold", 7) && VhapField(cmd, L"on", v, 4)) {   // OSMapsCE in our place (VestaHome asks)
+        AaHold(v[0] == L'1');
     } else if (!wcsncmp(cmd, L"quit", 4)) {
         DestroyWindow(s_addon.self);
     } else if (!wcsncmp(cmd, L"screen.open", 11)) {
+        AaHold(false);   // (our screen asked for: Android Auto wanted again)
         HoldCable(true);
         ShowVideo();
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
@@ -320,6 +324,9 @@ static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'
 enum { WM_AAWIFI = WM_APP + 5, kWifiWaitMs = 700, kRateMs = 10000 };
 static const wchar_t* kWifiFlag = L"AAWifi.on";   // beside the exe: the button on (kept across starts)
 static volatile bool s_wifiWant;   // the button on (the UI's thread writes it)
+// VestaHome's "aa.hold on=1" (the user 2026-12-11: OSMapsCE and Android Auto together are slow, the memory shared -
+// one of them closed when asked): no session, the phone's Wi-Fi tries left unanswered until "on=0" or our screen
+static volatile bool s_held;
 static volatile bool s_wifiOn;     // a session runs over Wi-Fi (the session's thread writes it)
 static AaRate        s_rate;       // its video (the session's thread)
 static volatile int  s_fedPushed, s_fedShown;   // the decoder's numbers since the last rate's line (Stats adds them)
@@ -645,6 +652,19 @@ static void AaToCar()
     SplashStop();
     ShowWindow(s_own, SW_HIDE);
     VhapSend(s_addon.vh, s_addon.self, L"back");
+}
+
+// Held (aa.hold): the session told goodbye as by AA's own exit, the wireless service down until let go
+static void AaHold(bool on)
+{
+    if (on == s_held)
+        return;
+    s_held = on;
+    Log(on ? L"AA: VestaHome закрыл Android Auto на время OSM карт - сеанс закрывается, телефон не принимаю"
+           : L"AA: Android Auto снова принимает телефон");
+    if (on)
+        AaToCar();
+    SetEvent(s_wlEv);   // (the Wi-Fi look's wait cut short)
 }
 
 // What the phone tells besides its screen (2026-11-17): its navigation's next turn to VestaHome's top bar ("nav", as
@@ -984,7 +1004,7 @@ static bool WlTake(AaTcp* t)   // the cable's thread: the waiting phone's connec
 static void WlGive(unsigned int listener)   // a phone's connection taken (none waiting yet) for the cable's thread
 {
     AaTcp t = { ~0u, 1000 };   // (a read's second with nothing, as AOA1:)
-    if (s_wlPhone.sock != ~0u || !AaTcpAccept(listener, &t, 0))
+    if (s_held || s_wlPhone.sock != ~0u || !AaTcpAccept(listener, &t, 0))
         return;
     Log(L"AA BT: телефон подключился по TCP %d - сеанс", AAWL_PORT);
     EnterCriticalSection(&s_wlCs);
@@ -1097,7 +1117,7 @@ static DWORD WINAPI WlThread(void*)
     AaTcp l = { ~0u, 0 };
     bool up = false;
     for (;;) {
-        if (!s_wifiWant) {   // (the button off: the service and the port let go)
+        if (!s_wifiWant || s_held) {   // (the button off, or held: the service and the port let go)
             if (up)
                 Log(L"AA BT: служба Android Auto снята");
             AaBtStop();
@@ -1157,7 +1177,7 @@ static DWORD WINAPI AaThread(void*)
         if (h == INVALID_HANDLE_VALUE) {   // no phone on the cable: over Wi-Fi if the button is on
             if (WlTake(&t))   // (a wireless phone, taken by WlThread)
                 TcpSession(&t);
-            else if (s_wifiWant)
+            else if (s_wifiWant && !s_held)
                 WifiTry();
             else
                 Sleep(1000);
