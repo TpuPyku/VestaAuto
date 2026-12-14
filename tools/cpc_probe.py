@@ -44,10 +44,12 @@ def init_frames(mode):
 
 def sps_profile(h264):
     """profile_idc / level of the first SPS (NAL 7) in an Annex B buffer, or None"""
-    i = h264.find(b'\x00\x00\x01\x67')
-    if i < 0:
-        return None
-    return h264[i + 4], h264[i + 6]
+    i = h264.find(b'\x00\x00\x01')
+    while i >= 0 and i + 6 < len(h264):
+        if h264[i + 3] & 0x1F == 7:   # any nal_ref_idc: AA sends 0x67, CarPlay 0x27 (2026-12-14)
+            return h264[i + 4], h264[i + 6]
+        i = h264.find(b'\x00\x00\x01', i + 3)
+    return None
 
 
 def main():
