@@ -21,6 +21,7 @@
 #include "aawl.h"    // wireless Android Auto: its start over Bluetooth
 #include "aabt.h"
 #include "vtheme.h"  // VestaCore: where VestaHome is (its VestaHome.ini: the access point)
+#include "cpcproto.h"   // the Carlinkit adapter's frames (the probe)
 
 // VestaHome's fine equalizer (2026-11-25, VestaCore veq): its gains from "eq" (flat - the coarse one is on), the music
 // filtered after the rate's change
@@ -126,8 +127,14 @@ static wchar_t                 s_uiCmd[16];   // VestaHome's command being taken
 // The session's video on our screen; the phone told to send (a key frame first). While the splash is up (shown
 // again by VestaHome's icon: tester 2026-11-19 - the video started under the question, its key frame never came -
 // a black screen) the splash stays.
+static volatile bool s_cpcVideo;   // the Carlinkit adapter's video on our screen (the probe; the UI's thread writes it)
+
 static void ShowVideo()
 {
+    if (s_cpcVideo) {   // (a phone's session first: the adapter's video gives way)
+        s_cpcVideo = s_aaLive = false;
+        FeedStop();
+    }
     if (s_aaLive || !s_session || s_splash != SPLASH_NONE || SplashStart())
         return;
     wchar_t why[120] = L"";
@@ -154,7 +161,7 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
 {                         // otherwise), the session stays - the phone told it may stop
     if (!s_aaLive)
         return;
-    s_aaLive = false;
+    s_aaLive = s_cpcVideo = false;
     s_uiStep = L"HideVideo: FeedStop";
     FeedStop();
     s_uiStep = L"HideVideo";
@@ -1192,6 +1199,193 @@ static DWORD WINAPI AaThread(void*)
     }
 }
 
+// ---- the Carlinkit adapter (CPC200-CCPA / Autokit, 2026-12-14, step 1 - a probe; the user: "главное — айфон";
+// cpcproto.h): VestaTether.dll makes its vendor interface CPB1:. Here its set-up as tools/cpc_probe.py on the PC
+// (Android Auto, 800x480 at 30 fps), the heartbeat every 2 s (without it the adapter restarts every ~12 s), the first
+// messages of each type and the counts every 10 s logged ("CPC: ..."; names, MACs and the like never - cpcproto's
+// CpcSafeText); its video on our screen while it is open and no phone's session runs (no touches, no sound yet).
+enum { WM_CPC = WM_APP + 6, kCpcRoom = 512 * 1024, kCpcLogFirst = 3, kCpcStatsMs = 10000 };
+
+struct CpcRun {
+    CpcReader rd;
+    int       seen[257];   // messages of each type (the last: types past 255)
+    int       vbytes, pushed, profile, level;
+    bool      fed;         // the decoder fed since a frame with its SPS
+    DWORD     beat, stats;
+};
+
+static bool CpcSend(HANDLE h, const u8* b, int n)
+{
+    DWORD put = 0;
+    return n > 0 && WriteFile(h, b, (DWORD)n, &put, NULL) && put == (DWORD)n;
+}
+
+static unsigned UnixNow()   // (the adapter's clock: BoxSettings' syncTime)
+{
+    SYSTEMTIME st;
+    FILETIME ft;
+    GetSystemTime(&st);
+    SystemTimeToFileTime(&st, &ft);
+    unsigned __int64 t = ((unsigned __int64)ft.dwHighDateTime << 32 | ft.dwLowDateTime) / 10000000;
+    return (unsigned)(t - 11644473600ui64);
+}
+
+static bool CpcInit(HANDLE h)
+{
+    u8 b[300];
+    int n;
+    for (int i = 0; (n = CpcInitFrame(i, b, sizeof(b), true, UnixNow())) > 0; i++)
+        if (!CpcSend(h, b, n))
+            return false;
+    return true;
+}
+
+static const wchar_t* CpcPhone(const CpcMsg& m, int v)   // Plugged's phone, for the log
+{
+    if (m.type != CPC_PLUGGED)
+        return L"";
+    return v == CPC_PHONE_CARPLAY ? L" (CarPlay)" : v == CPC_PHONE_AA ? L" (Android Auto)" : L" (?)";
+}
+
+static void CpcLogMsg(const CpcMsg& m, int seen)   // the first few of a type; the phone's coming and going always
+{
+    bool always = m.type == CPC_PLUGGED || m.type == CPC_UNPLUGGED || m.type == CPC_PHASE || m.type == CPC_COMMAND;
+    if (seen > kCpcLogFirst && !always)
+        return;
+    char t[161];
+    int v;
+    if (m.type == CPC_VERSION || m.type == CPC_BOX_SETTINGS) {
+        CpcSafeText(m.p, m.len, t, sizeof(t));
+        Log(L"CPC: тип %02X, %d Б: %S", m.type, m.len, t);
+    } else if (always && CpcWord(m, &v))
+        Log(L"CPC: тип %02X, %d Б: %d%s", m.type, m.len, v, CpcPhone(m, v));
+    else
+        Log(L"CPC: тип %02X, %d Б", m.type, m.len);   // (the rest's bytes not shown: some are the phone's MAC)
+}
+
+static void CpcVideoMsg(CpcRun* r, const CpcMedia& v)   // counted; on our screen when it shows the adapter's video
+{
+    int prof, lev;
+    bool sps = v.len > 0 && CpcSpsProfile(v.data, v.len, &prof, &lev);
+    r->vbytes += v.len;
+    if (sps && !r->profile) {
+        r->profile = prof, r->level = lev;
+        Log(L"CPC: видео %dx%d, SPS profile_idc %d (66 Baseline, 77 Main, 100 High), level %d", v.f[CPC_V_WIDTH],
+            v.f[CPC_V_HEIGHT], prof, lev);
+    }
+    if (!s_cpcVideo) {
+        r->fed = false;
+        if (sps)
+            PostMessage(s_addon.self, WM_CPC, 1, 0);   // (shown if our screen is open)
+        return;
+    }
+    r->fed = r->fed || sps;   // (the decoder from a frame with its SPS)
+    if (r->fed) {
+        FeedPush(v.data, v.len);
+        r->pushed++;
+    }
+}
+
+static void CpcOn(CpcRun* r, const CpcMsg& m)
+{
+    int seen = ++r->seen[m.type < 256 ? m.type : 256];
+    CpcMedia md;
+    if (!CpcMediaOf(m, &md))
+        CpcLogMsg(m, seen);
+    else if (m.type == CPC_VIDEO)
+        CpcVideoMsg(r, md);
+    else if (seen <= kCpcLogFirst)
+        Log(L"CPC: звук decodeType %d, audioType %d, %d Б", md.f[CPC_A_DECODE], md.f[CPC_A_TYPE], md.len);
+}
+
+static void CpcStats(const CpcRun& r)
+{
+    Log(L"CPC: всего - видео %d (%d КБ, декодеру %d), звук %d, пульс адаптера %d, сбоев потока %d, длинных отброшено %d",
+        r.seen[CPC_VIDEO], r.vbytes / 1024, r.pushed, r.seen[CPC_AUDIO], r.seen[CPC_HEARTBEAT], r.rd.resyncs, r.rd.dropped);
+}
+
+// One step: the heartbeat when due, a read (CPB1: gives 0 after 1 s with nothing), the messages; false - the adapter gone
+static bool CpcStep(CpcRun* r, HANDLE h)
+{
+    static const u8 kBeat[CPC_HEADER] = { 0xAA, 0x55, 0xAA, 0x55, 0, 0, 0, 0, 0xAA, 0, 0, 0, 0x55, 0xFF, 0xFF, 0xFF };
+    if (GetTickCount() - r->beat >= CPC_HEARTBEAT_MS) {
+        if (!CpcSend(h, kBeat, sizeof(kBeat)))
+            return false;
+        r->beat = GetTickCount();
+    }
+    int room;
+    u8* p = CpcSpace(&r->rd, &room);
+    DWORD got = 0;
+    if (!ReadFile(h, p, (DWORD)room, &got, NULL))
+        return false;
+    CpcGot(&r->rd, (int)got);
+    CpcMsg m;
+    while (CpcTake(&r->rd, &m))
+        CpcOn(r, m);
+    if (GetTickCount() - r->stats >= kCpcStatsMs) {
+        CpcStats(*r);
+        r->stats = GetTickCount();
+    }
+    return true;
+}
+
+static void CpcSession(HANDLE h)
+{
+    CpcRun* r = (CpcRun*)calloc(1, sizeof(CpcRun));
+    u8* room = (u8*)malloc(kCpcRoom);
+    if (r && room && CpcInit(h)) {
+        Log(L"CPC: настройка отправлена (Android Auto, 800x480, 30 к/с) - подключите телефон к адаптеру");
+        CpcReaderInit(&r->rd, room, kCpcRoom);
+        r->beat = r->stats = GetTickCount();
+        while (CpcStep(r, h))
+            ;
+        CpcStats(*r);
+    } else
+        Log(L"CPC: настройка не отправлена (или нет памяти)");
+    free(room);
+    free(r);
+}
+
+static const wchar_t* kCpcLine = L"Адаптер Carlinkit подключён — проба: подключите телефон к адаптеру";
+
+static DWORD WINAPI CpcThread(void*)
+{
+    for (;;) {
+        HANDLE h = CreateFile(L"CPB1:", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE) {
+            Sleep(2000);
+            continue;
+        }
+        Log(L"CPC: адаптер Carlinkit подключён (CPB1:)");
+        PostMessage(s_addon.self, WM_CPC, 2, 0);
+        CpcSession(h);
+        CloseHandle(h);
+        Log(L"CPC: адаптер отключён");
+        PostMessage(s_addon.self, WM_CPC, 0, 0);
+        Sleep(1000);
+    }
+}
+
+// The UI's thread: 1 - the adapter's video (shown when our screen is open and no phone's session runs), 0 - the
+// adapter gone, 2 - it came (our screen's line)
+static void CpcScreen(WPARAM what)
+{
+    if (what == 2 || what == 0) {
+        wcscpy(s_line, what ? kCpcLine : s_wifiWant ? kWifiLine : kCableLine);
+        InvalidateRect(s_own, NULL, FALSE);
+    }
+    if (what == 0 && s_cpcVideo)
+        HideVideo();
+    if (what != 1 || s_aaLive || s_session || s_splash != SPLASH_NONE || !IsWindowVisible(s_own))
+        return;
+    wchar_t why[120] = L"";
+    s_aaLive = FeedStart(FEED_LIVE, s_video, L"", why, 120);
+    s_cpcVideo = s_aaLive;
+    if (s_aaLive)
+        ShowWindow(s_video, SW_SHOW);
+    Log(s_aaLive ? L"CPC: видео адаптера на экране%s" : L"CPC: видео не запустилось: %s", why);
+}
+
 // A session began (on: its video shown when our screen is) or ended - back to VestaHome if we were in front (the
 // user 13.11: the cable out ends it)
 static void AaScreen(bool on)
@@ -1233,7 +1427,7 @@ static void AaScreen(bool on)
 static LRESULT CALLBACK VideoProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)   // the touches, while a session shows
 {
     bool down = msg == WM_LBUTTONDOWN, up = msg == WM_LBUTTONUP, drag = msg == WM_MOUSEMOVE && (wp & MK_LBUTTON);
-    if (s_aaLive && (down || up || drag)) {
+    if (s_aaLive && !s_cpcVideo && (down || up || drag)) {   // (the adapter's video: no touches yet)
         if (down)
             SetCapture(hwnd);
         else if (up)
@@ -1514,6 +1708,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SoundTell((int)wp, lp != 0);
         return 0;
     }
+    if (msg == WM_CPC) {
+        CpcScreen(wp);
+        return 0;
+    }
     if (msg == WM_DESTROY)
         HideVideo();   // (before the goodbye)
     s_reply = 1;
@@ -1601,6 +1799,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
         wcscpy(s_line, kWifiLine);
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, WlThread, NULL, 0, NULL));
+    CloseHandle(CreateThread(NULL, 0, CpcThread, NULL, 0, NULL));   // (the Carlinkit adapter's probe: CPB1:)
     Log(L"=== VestaAuto %s запущен", kVer);
     SupportCheck();   // (GStreamer loaded at the first mode: its 0.7 s and memory)
     int flat[EQ_BANDS] = { 0 };
