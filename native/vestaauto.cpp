@@ -898,7 +898,8 @@ static void Session(const AaLink& link, bool cable)   // cable: AOA1: (a refused
         strcpy(s_aa->btAddr, s_btUnit);    // (the services are offered at the session's start)
         strcpy(s_aa->btPhone, s_btPhone);
         if (!s_btUnit[0])
-            Log(L"AA: адрес Bluetooth ГУ ещё не известен - служба Bluetooth не предложена");
+            Log(L"AA: адреса Bluetooth ГУ нет (ещё не известен или Bluetooth отдан OBD-адаптеру) - "
+                L"служба Bluetooth не предложена");
         DWORD seed[4] = { GetTickCount(), (DWORD)(UINT_PTR)link.ctx, GetCurrentThreadId(), (DWORD)(UINT_PTR)&seed };
         if (AaConnect(s_aa, seed, sizeof(seed))) {
             UiSend(WM_AA, 1);   // (the UI's thread: GStreamer and the windows)
