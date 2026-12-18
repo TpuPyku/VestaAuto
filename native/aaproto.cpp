@@ -246,8 +246,9 @@ static void Sensors(AaBuf* b)
     PbEnd(b, d);
 }
 
-static void Video(AaBuf* b)   // H.264 480p (800 x 480, the unit's screen), 30 a second (2: with 1 the phone sent 60,
-                              // the decoder fell up to 0.6 s behind - HU 15.11-4), 140 dpi
+static void Video(AaBuf* b, int pixelAspectE4)   // H.264 480p (800 x 480, the unit's screen), 30 a second (2: with 1
+                              // the phone sent 60, the decoder fell up to 0.6 s behind - HU 15.11-4), 140 dpi; the
+                              // unit's pixel (0 - not told)
 {
     int d = PbBegin(b, 1);
     PbUint(b, 1, AA_CH_VIDEO);
@@ -259,6 +260,8 @@ static void Video(AaBuf* b)   // H.264 480p (800 x 480, the unit's screen), 30 a
     PbUint(b, 3, 0);
     PbUint(b, 4, 0);
     PbUint(b, 5, 140);
+    if (pixelAspectE4)
+        PbUint(b, 8, pixelAspectE4);
     PbEnd(b, c);
     PbBool(b, 5, true);
     PbEnd(b, av);
@@ -315,7 +318,7 @@ static void Plain(AaBuf* b, int ch, int field)   // a service declared by its pr
     PbEnd(b, d);
 }
 
-void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr)
+void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr, int pixelAspectE4)
 {
     AaMessage(b, AA_DISCOVERY_RESPONSE);
     Sound(b, AA_CH_MEDIA, 3, 48000, 2);   // (without the sound channels and the microphone the phone went silent)
@@ -323,7 +326,7 @@ void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr)
     Sound(b, AA_CH_SYSTEM, 2, 16000, 1);
     Mic(b);
     Sensors(b);
-    Video(b);
+    Video(b, pixelAspectE4);
     Touch(b);
     if (btAddr && btAddr[0])
         Bluetooth(b, btAddr);

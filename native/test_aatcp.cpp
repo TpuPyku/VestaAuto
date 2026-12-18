@@ -56,6 +56,16 @@ static void TestIniText()
     Check(!AaIniText("xkey=1\nkeys=2\n", "key", v, 8) && !v[0], "other keys only: none, empty (the old text gone)");
 }
 
+static void TestIniPixelAspect()
+{
+    Check(AaIniPixelAspect(NULL) == AA_PIXEL_ASPECT_E4 && AaIniPixelAspect("wifi_ip=10.1.2.3\r\n") == AA_PIXEL_ASPECT_E4,
+          "pixel aspect: no ini, no key - the phone told the unit's pixel (on by default)");
+    Check(AaIniPixelAspect("a=1\r\npixel_aspect=0\r\n") == 0, "pixel aspect: pixel_aspect=0 - not told (off)");
+    Check(AaIniPixelAspect("pixel_aspect=1\r\n") == AA_PIXEL_ASPECT_E4 && AaIniPixelAspect("pixel_aspect=\r\n") ==
+          AA_PIXEL_ASPECT_E4, "pixel aspect: any other value - told");
+    Check(AA_PIXEL_ASPECT_E4 == 11060, "pixel aspect: 153 mm / 800 over 83 mm / 480, x 1e4");
+}
+
 static void TestCandidates()
 {
     AaIp arp[] = { 0xC0A80180, 0xC0A80101, 0x0A000005, 0xC0A801FF, 0xC0A80100, 0xC0A80165 };
@@ -310,6 +320,7 @@ int main()
     TestParse();
     TestIni();
     TestIniText();
+    TestIniPixelAspect();
     TestCandidates();
     TestCandidatesEdges();
     TestGatewayFirst();

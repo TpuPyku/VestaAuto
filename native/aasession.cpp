@@ -201,7 +201,7 @@ static void Control(AaSession* s, int id, const u8* body, int len)
 {
     Reply r;
     if (id == AA_DISCOVERY_REQUEST) {
-        AaDiscoveryResponse(&r.b, "VestaHome", s->btAddr);
+        AaDiscoveryResponse(&r.b, "VestaHome", s->btAddr, s->pixelAspectE4);
         s->log(L"AA: телефон спросил службы - видео 800x480, касания, датчики");
     } else if (id == AA_PING_REQUEST) {
         AaPingResponse(&r.b, body, len);

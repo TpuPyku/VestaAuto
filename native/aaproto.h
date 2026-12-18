@@ -81,8 +81,13 @@ int  AaFrameWhole(u8* out, int cap, int channel, int flags, const u8* payload, i
 void AaVersionRequest(AaBuf* b);                       // 1.1
 bool AaVersionResponse(const u8* m, int n, int* major, int* minor, int* status);
 void AaMessage(AaBuf* b, int id);                      // a message's id; its body after it
+// The unit's pixel: its width over its height x 1e4 (VideoConfiguration pixel_aspect_ratio_e4, aasdk / opencardev field
+// 8; 10000 square). The screen 153 x 83 mm at 800 x 480: 0.19125 / 0.17292 mm = 1.106 - the phone draws its picture
+// squeezed by that much sideways, the wide pixels stretch it back (else circles look wide ovals).
+enum { AA_PIXEL_ASPECT_E4 = 11060 };
 // btAddr: the unit's Bluetooth address "AA:BB:..." (VestaHome's "bt"); "" - no Bluetooth service offered.
-void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr);  // the services offered (OpenAuto's set, bench 2026-11-13)
+// pixelAspectE4: the pixel told to the phone (AA_PIXEL_ASPECT_E4); 0 - not told (square, as before 2026-12-18).
+void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr, int pixelAspectE4);  // the services offered (OpenAuto's set, bench 2026-11-13)
 void AaOpenResponse(AaBuf* b);
 void AaSetupResponse(AaBuf* b);
 void AaVideoFocus(AaBuf* b, bool projected = true);   // false: the unit's own screen in front

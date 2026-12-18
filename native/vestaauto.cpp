@@ -879,6 +879,25 @@ static void WaitGone(HANDLE h)   // a session refused: the phone keeps its old o
         ;
 }
 
+static char* IniRead()   // VestaAuto.ini beside the exe, zero-ended (to be freed); NULL - none
+{
+    int len = 0;
+    char* d = ReadPem(L"VestaAuto.ini", &len);
+    if (d)
+        d[len] = 0;
+    return d;
+}
+
+static int IniPixelAspect()   // the unit's pixel told to the phone: on unless VestaAuto.ini has "pixel_aspect=0"
+{
+    char* d = IniRead();
+    int v = AaIniPixelAspect(d);
+    free(d);
+    if (!v)
+        Log(L"AA: pixel_aspect=0 в VestaAuto.ini - форма пикселя ГУ телефону не сказана");
+    return v;
+}
+
 static void Session(const AaLink& link, bool cable)   // cable: AOA1: (a refused session waited out)
 {
     s_aa->byeDone = s_aa->silent = false;   // (no certificate: AaOpen, which clears them, is not called)
@@ -896,6 +915,7 @@ static void Session(const AaLink& link, bool cable)   // cable: AOA1: (a refused
         s_aa->info = OnInfo;
         s_aa->mic = OnMic;
         strcpy(s_aa->btAddr, s_btUnit);    // (the services are offered at the session's start)
+        s_aa->pixelAspectE4 = IniPixelAspect();
         strcpy(s_aa->btPhone, s_btPhone);
         if (!s_btUnit[0])
             Log(L"AA: адреса Bluetooth ГУ нет (ещё не известен или Bluetooth отдан OBD-адаптеру) - "
@@ -938,12 +958,8 @@ static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its sess
 
 static AaIp IniIp()   // the phone's address by hand: VestaAuto.ini beside the exe, "wifi_ip=192.168.1.150"
 {
-    int len = 0;
-    char* d = ReadPem(L"VestaAuto.ini", &len);
-    if (!d)
-        return 0;
-    d[len] = 0;
-    AaIp ip = AaIniIp(d, "wifi_ip");
+    char* d = IniRead();
+    AaIp ip = d ? AaIniIp(d, "wifi_ip") : 0;
     free(d);
     return ip;
 }

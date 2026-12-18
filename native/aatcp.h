@@ -18,6 +18,9 @@ bool AaIniText(const char* text, const char* key, char* out, int cap);
 // key=address in an ini's text (VestaAuto.ini beside the exe: "wifi_ip=192.168.1.150", the phone's address by hand);
 // 0 - none
 AaIp AaIniIp(const char* text, const char* key);
+// The pixel told to the phone (aaproto.h AA_PIXEL_ASPECT_E4) by VestaAuto.ini's text (NULL - no ini): "pixel_aspect=0"
+// - 0, not told (a phone that draws it wrong); anything else, no key - AA_PIXEL_ASPECT_E4.
+int  AaIniPixelAspect(const char* text);
 
 // The addresses to try, in order: the one by hand (0 - none), the unit's gateways (gw: its default routes' next hops -
 // the unit a client of the phone's hotspot: the phone itself; any net), the unit's ARP table's in the access point's

@@ -82,6 +82,7 @@ struct AaSession {
     AaInfoFn         info;           // set after AaOpen; NULL - only logged
     void*            infoCtx;
     char             btAddr[24];     // set after AaOpen: the unit's Bluetooth address ("" - no Bluetooth service)
+    int              pixelAspectE4;  // set after AaOpen: the unit's pixel told to the phone (0 - not told)
     char             btPhone[24];    // the phone connected to the unit over Bluetooth (its pairing: "already paired")
     bool             sensorOn[24];   // the sensors the phone started (by type)
     bool             locationTold;   // the first GPS point sent (logged once)

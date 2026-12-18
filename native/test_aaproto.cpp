@@ -217,9 +217,21 @@ static void TestMessages()
           "wheel: the phone's and the screen's buttons left to VestaHome");
 }
 
+static void TestPixelAspect()   // the unit's pixels are wider than tall: the phone told, its picture pre-squeezed
+{
+    AaDiscoveryResponse(Fresh(), "VestaHome", "", AA_PIXEL_ASPECT_E4);
+    // the video config with pixel_aspect_ratio_e4 (field 8) = 11060 after the density: the lengths 3 bytes longer
+    static const u8 video[] = { 0x08, 0x03, 0x1a, 0x14, 0x08, 0x03, 0x22, 0x0e, 0x08, 0x01, 0x10, 0x02, 0x18, 0x00,
+                                0x20, 0x00, 0x28, 0x8c, 0x01, 0x40, 0xb4, 0x56, 0x28, 0x01 };
+    Check(Has(s_b, video, sizeof(video)), "discovery: the pixel's width over its height x 1e4 = 11060 "
+          "(153 x 83 mm at 800 x 480) in the video config, the rest as before");
+    static const u8 touch[] = { 0x12, 0x06, 0x08, 0xa0, 0x06, 0x10, 0xe0, 0x03 };
+    Check(Has(s_b, touch, sizeof(touch)), "discovery, pixel aspect: the touch screen still 800 x 480");
+}
+
 static void TestDiscovery()
 {
-    AaDiscoveryResponse(Fresh(), "VestaHome", "");
+    AaDiscoveryResponse(Fresh(), "VestaHome", "", 0);
     // (the channels' bytes as the bench's aamsg.py makes them - proved with the phone)
     static const u8 media[] = { 0x0a, 0x14, 0x08, 0x04, 0x1a, 0x10, 0x08, 0x01, 0x10, 0x03, 0x1a, 0x08,
                                 0x08, 0x80, 0xf7, 0x02, 0x10, 0x10, 0x18, 0x02, 0x28, 0x01 };
@@ -245,7 +257,7 @@ static void TestDiscovery()
                   "08031a110803220b0801100218002000288c0128010a120801220e085508570858120608a00610e003" "0a090809420508e8071002" "0a04080a4a00" "0a04080b5200" "12095665737461486f6d651a0556"
                   "657374612204323032302a013030013a095665737461486f6d65420956657374614175746f4a01315203302e3158006000"),
           "discovery: byte for byte what the bench sent (the phone answered it with its video), but 30 fps");
-    AaDiscoveryResponse(Fresh(), "VestaHome", "AA:BB:CC:DD:EE:01");
+    AaDiscoveryResponse(Fresh(), "VestaHome", "AA:BB:CC:DD:EE:01", 0);
     static const u8 bt[] = { 0x0a, 0x1b, 0x08, 0x08, 0x32, 0x17, 0x0a, 0x11, 'A', 'A', ':', 'B', 'B', ':', 'C', 'C', ':',
                              'D', 'D', ':', 'E', 'E', ':', '0', '1', 0x12, 0x02, 0x04, 0x02 };
     Check(Has(s_b, bt, sizeof(bt)), "discovery: Bluetooth on its channel, the unit's address, PIN and numeric "
@@ -253,7 +265,7 @@ static void TestDiscovery()
     u8 small[20];
     AaBuf b;
     AaInit(&b, small, sizeof(small));
-    AaDiscoveryResponse(&b, "VestaHome", "");
+    AaDiscoveryResponse(&b, "VestaHome", "", 0);
     Check(b.bad && b.n <= (int)sizeof(small), "discovery: no room - bad, nothing past the room");
 }
 
@@ -336,6 +348,7 @@ int main()
     TestFrames();
     TestMessages();
     TestDiscovery();
+    TestPixelAspect();
     printf("test_aaproto: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

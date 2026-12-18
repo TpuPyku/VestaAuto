@@ -68,6 +68,7 @@ static int s_drivingKind = -1;      // the driving event's sensor field
 static bool s_tlsUp, s_gone;
 static int s_versionAsks, s_ackSession, s_acks, s_touches, s_touchX, s_touchY, s_pings, s_sensorEvents;
 static int s_keyCode, s_keyDowns, s_keyUps;   // the wheel's keys the phone got
+static bool s_aspectTold;   // the discovery told the phone the unit's pixel (11060: field 8 in the video config)
 static bool s_discovered, s_opened, s_openControl, s_setUp, s_focused, s_sensorOk;
 static u8  s_pingBack[16];
 static int s_pingBackLen;
@@ -214,6 +215,9 @@ static void Heard(int ch, int flags, const u8* m, int len)   // a decrypted mess
         return;
     if (ch == AA_CH_CONTROL && id == AA_DISCOVERY_RESPONSE) {
         s_discovered = bl > 20 && memchr(body, 'V', bl);
+        s_aspectTold = false;
+        for (int i = 0; i + 3 <= bl; i++)
+            s_aspectTold |= !memcmp(body + i, "\x40\xb4\x56", 3);
         Send(AA_CH_VIDEO, AA_OPEN_REQUEST, (const u8*)"\x08\x00\x10\x03", 4, AA_CONTROL);
     } else if (ch == AA_CH_VIDEO && id == AA_OPEN_RESPONSE) {
         s_opened = true;
@@ -411,10 +415,12 @@ static void TestWhole()
 {
     Phone(0);
     Check(Open(), "open: the certificate and key taken");
+    s_s.pixelAspectE4 = AA_PIXEL_ASPECT_E4;
     Check(AaConnect(&s_s, "seed", 4), "connect: the version agreed, TLS done");
     Check(s_versionAsks == 1 && s_tlsUp, "connect: one version request, then auth complete");
     AaRun(&s_s);
     Check(s_discovered, "the services offered (the discovery answered)");
+    Check(s_aspectTold, "the services: the unit's pixel aspect told as the session was set");
     Check(s_opened && s_openControl, "a channel opened: answered as a control-kind message");
     Check(s_setUp && s_focused, "video: set up, focus given");
     Check(s_videoAus == 1, "video: one access unit given out");
@@ -518,6 +524,7 @@ static void TestWholeTcp()
     AaRun(&s_s);
     Check(WaitForSingleObject(relay, 10000) == WAIT_OBJECT_0, "tcp: the phone's script over");
     Check(s_discovered && s_opened && s_setUp && s_focused, "tcp: the services, a channel, the video set up, focused");
+    Check(!s_aspectTold, "tcp: the pixel aspect off (0) - not told");
     Check(s_videoAus == 1 && s_videoLen == (int)sizeof(kSps) + s_frameLen && !memcmp(s_video, kSps, sizeof(kSps)),
           "tcp: the frame given out whole, its codec's set before it");
     Check(s_acks == 2 && s_pings == 1 && s_sensorOk, "tcp: the frames acknowledged, the ping answered, the sensor on");

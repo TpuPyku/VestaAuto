@@ -72,6 +72,12 @@ AaIp AaIniIp(const char* text, const char* key)
     return AaIniText(text, key, v, sizeof(v)) && AaParseIp(v, &ip) ? ip : 0;
 }
 
+int AaIniPixelAspect(const char* text)
+{
+    char v[8];
+    return text && AaIniText(text, "pixel_aspect", v, sizeof(v)) && !strcmp(v, "0") ? 0 : AA_PIXEL_ASPECT_E4;
+}
+
 static int Add(AaIp ip, AaIp* out, int n, int cap)   // ip appended unless there already: the new count
 {
     for (int i = 0; i < n; i++)
