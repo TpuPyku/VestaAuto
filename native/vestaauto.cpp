@@ -27,7 +27,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.24" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.25" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -322,14 +322,15 @@ static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'
     return ReadPath(path, len);
 }
 
-// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the button on our screen (kept: AAWifi.on beside the exe). The
+// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the button on our screen, off at every start
+// (the user 2026-12-24: kept on, the unit offered Android Auto at each boot and the phone connected its Bluetooth
+// unasked, in the way of the Wi-Fi modem). The
 // wireless start (2026-12-08, aawl.h, below): the unit's Bluetooth offers Android Auto's service, the phone told the
 // unit's access point joins it and connects. The probe: the phone on the unit's access point (VestaHome's Wi-Fi:
 // "Точка доступа"), or the unit on the phone's hotspot (the phone: its gateway, tried first), with Android Auto's
 // developer "Start head unit server" (TCP 5277), looked for while no phone is on the cable; its session the cable's
 // own. Its video's rate logged every 10 s.
 enum { WM_AAWIFI = WM_APP + 5, kWifiWaitMs = 700, kRateMs = 10000 };
-static const wchar_t* kWifiFlag = L"AAWifi.on";   // beside the exe: the button on (kept across starts)
 static volatile bool s_wifiWant;   // the button on (the UI's thread writes it)
 // VestaHome's "aa.hold on=1" (the user 2026-12-11: OSMapsCE and Android Auto together are slow, the memory shared -
 // one of them closed when asked): no session, the phone's Wi-Fi tries left unanswered until "on=0" or our screen
@@ -1170,26 +1171,13 @@ static DWORD WINAPI WlThread(void*)
     }
 }
 
-static void WifiFlag(bool on)   // the button's state kept beside the exe
+static void WifiFlagGone()   // AAWifi.on: the button kept on by the versions before 1.25
 {
     wchar_t path[MAX_PATH];
     ExeDir(path);
-    wcscat(path, kWifiFlag);
-    if (!on) {
-        DeleteFile(path);
-        return;
-    }
-    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE)
-        CloseHandle(f);
-}
-
-static bool WifiFlagged()
-{
-    wchar_t path[MAX_PATH];
-    ExeDir(path);
-    wcscat(path, kWifiFlag);
-    return GetFileAttributes(path) != 0xFFFFFFFF;
+    wcscat(path, L"AAWifi.on");
+    if (DeleteFile(path))
+        Log(L"AA Wi-Fi: больше не включается само - кнопка на экране Android Auto, до перезагрузки");
 }
 
 static DWORD WINAPI AaThread(void*)
@@ -1581,7 +1569,6 @@ static void Stats()   // the video's numbers into the log while it shows
 static void WifiToggle()   // the button: Bluetooth's service and the probe's looks on Wi-Fi, or no more
 {
     s_wifiWant = !s_wifiWant;
-    WifiFlag(s_wifiWant);
     Log(L"AA Wi-Fi: %s", s_wifiWant ? L"включено - служба Bluetooth и поиск телефона у точки ГУ" : L"выключено");
     wcscpy(s_line, s_wifiWant ? kWifiLine : kCableLine);
     InvalidateRect(s_own, NULL, FALSE);
@@ -1811,13 +1798,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
         return 1;
     InitializeCriticalSection(&s_wlCs);
     s_wlEv = CreateEvent(NULL, FALSE, FALSE, NULL);
-    s_wifiWant = WifiFlagged();
-    if (s_wifiWant)
-        wcscpy(s_line, kWifiLine);
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, WlThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, CpcThread, NULL, 0, NULL));   // (the Carlinkit adapter's probe: CPB1:)
     Log(L"=== VestaAuto %s запущен", kVer);
+    WifiFlagGone();
     SupportCheck();   // (GStreamer loaded at the first mode: its 0.7 s and memory)
     int flat[EQ_BANDS] = { 0 };
     EqInit(&s_eq, flat, kMediaOut, 2);   // (flat until VestaHome tells the gains)
