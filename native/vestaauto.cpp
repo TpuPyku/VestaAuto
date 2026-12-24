@@ -129,6 +129,8 @@ static wchar_t                 s_uiCmd[16];   // VestaHome's command being taken
 // a black screen) the splash stays.
 static volatile bool s_cpcVideo;   // the Carlinkit adapter's video on our screen (the probe; the UI's thread writes it)
 
+static volatile bool s_opened;   // our screen opened since the start (Android Auto over Wi-Fi waits for it)
+
 static void ShowVideo()
 {
     if (s_cpcVideo) {   // (a phone's session first: the adapter's video gives way)
@@ -268,6 +270,7 @@ static void Receive(const wchar_t* cmd)
     } else if (!wcsncmp(cmd, L"screen.open", 11)) {
         AaHold(false);   // (our screen asked for: Android Auto wanted again)
         HoldCable(true);
+        s_opened = true;
         ShowVideo();
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
         HideVideo();
@@ -322,19 +325,24 @@ static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'
     return ReadPath(path, len);
 }
 
-// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the button on our screen, off at every start
-// (the user 2026-12-24: kept on, the unit offered Android Auto at each boot and the phone connected its Bluetooth
-// unasked, in the way of the Wi-Fi modem). The
+// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the button on our screen (kept: AAWifi.on beside the exe),
+// working only once our screen was opened (the user 2026-12-24: at each boot the unit offered Android Auto and the
+// phone connected its Bluetooth unasked, in the way of the Wi-Fi modem), then until the restart. The
 // wireless start (2026-12-08, aawl.h, below): the unit's Bluetooth offers Android Auto's service, the phone told the
 // unit's access point joins it and connects. The probe: the phone on the unit's access point (VestaHome's Wi-Fi:
 // "Точка доступа"), or the unit on the phone's hotspot (the phone: its gateway, tried first), with Android Auto's
 // developer "Start head unit server" (TCP 5277), looked for while no phone is on the cable; its session the cable's
 // own. Its video's rate logged every 10 s.
 enum { WM_AAWIFI = WM_APP + 5, kWifiWaitMs = 700, kRateMs = 10000 };
+static const wchar_t* kWifiFlag = L"AAWifi.on";   // beside the exe: the button on (kept across starts)
 static volatile bool s_wifiWant;   // the button on (the UI's thread writes it)
 // VestaHome's "aa.hold on=1" (the user 2026-12-11: OSMapsCE and Android Auto together are slow, the memory shared -
 // one of them closed when asked): no session, the phone's Wi-Fi tries left unanswered until "on=0" or our screen
 static volatile bool s_held;
+static bool WifiActive()   // the wireless start and the looks for the phone: wanted, asked for by hand, not held
+{
+    return s_wifiWant && s_opened && !s_held;
+}
 static volatile bool s_wifiOn;     // a session runs over Wi-Fi (the session's thread writes it)
 static AaRate        s_rate;       // its video (the session's thread)
 static volatile int  s_fedPushed, s_fedShown;   // the decoder's numbers since the last rate's line (Stats adds them)
@@ -1142,7 +1150,7 @@ static DWORD WINAPI WlThread(void*)
     AaTcp l = { ~0u, 0 };
     bool up = false;
     for (;;) {
-        if (!s_wifiWant || s_held) {   // (the button off, or held: the service and the port let go)
+        if (!WifiActive()) {   // (the button off, our screen not opened yet, or held: the service and the port let go)
             if (up)
                 Log(L"AA BT: служба Android Auto снята");
             AaBtStop();
@@ -1171,13 +1179,26 @@ static DWORD WINAPI WlThread(void*)
     }
 }
 
-static void WifiFlagGone()   // AAWifi.on: the button kept on by the versions before 1.25
+static void WifiFlag(bool on)   // the button's state kept beside the exe
 {
     wchar_t path[MAX_PATH];
     ExeDir(path);
-    wcscat(path, L"AAWifi.on");
-    if (DeleteFile(path))
-        Log(L"AA Wi-Fi: больше не включается само - кнопка на экране Android Auto, до перезагрузки");
+    wcscat(path, kWifiFlag);
+    if (!on) {
+        DeleteFile(path);
+        return;
+    }
+    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE)
+        CloseHandle(f);
+}
+
+static bool WifiFlagged()
+{
+    wchar_t path[MAX_PATH];
+    ExeDir(path);
+    wcscat(path, kWifiFlag);
+    return GetFileAttributes(path) != 0xFFFFFFFF;
 }
 
 static DWORD WINAPI AaThread(void*)
@@ -1189,7 +1210,7 @@ static DWORD WINAPI AaThread(void*)
         if (h == INVALID_HANDLE_VALUE) {   // no phone on the cable: over Wi-Fi if the button is on
             if (WlTake(&t))   // (a wireless phone, taken by WlThread)
                 TcpSession(&t);
-            else if (s_wifiWant && !s_held)
+            else if (WifiActive())
                 WifiTry();
             else
                 Sleep(1000);
@@ -1569,6 +1590,7 @@ static void Stats()   // the video's numbers into the log while it shows
 static void WifiToggle()   // the button: Bluetooth's service and the probe's looks on Wi-Fi, or no more
 {
     s_wifiWant = !s_wifiWant;
+    WifiFlag(s_wifiWant);
     Log(L"AA Wi-Fi: %s", s_wifiWant ? L"включено - служба Bluetooth и поиск телефона у точки ГУ" : L"выключено");
     wcscpy(s_line, s_wifiWant ? kWifiLine : kCableLine);
     InvalidateRect(s_own, NULL, FALSE);
@@ -1600,6 +1622,7 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_WINDOWPOSCHANGED: {   // shown by VestaHome (its icon) or hidden (MUTE twice: no "screen.close" then)
         const WINDOWPOS* w = (const WINDOWPOS*)lp;
         if (w->flags & SWP_SHOWWINDOW) {
+            s_opened = true;
             ShowVideo();
         } else if (w->flags & SWP_HIDEWINDOW) {
             if (s_splash != SPLASH_NONE)   // (away during the splash: the phone's screen next time, no splash again)
@@ -1798,11 +1821,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
         return 1;
     InitializeCriticalSection(&s_wlCs);
     s_wlEv = CreateEvent(NULL, FALSE, FALSE, NULL);
+    s_wifiWant = WifiFlagged();
+    if (s_wifiWant)
+        wcscpy(s_line, kWifiLine);
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, WlThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, CpcThread, NULL, 0, NULL));   // (the Carlinkit adapter's probe: CPB1:)
     Log(L"=== VestaAuto %s запущен", kVer);
-    WifiFlagGone();
     SupportCheck();   // (GStreamer loaded at the first mode: its 0.7 s and memory)
     int flat[EQ_BANDS] = { 0 };
     EqInit(&s_eq, flat, kMediaOut, 2);   // (flat until VestaHome tells the gains)
