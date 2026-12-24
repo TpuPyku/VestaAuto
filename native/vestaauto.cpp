@@ -27,7 +27,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.25" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.26" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -130,6 +130,9 @@ static wchar_t                 s_uiCmd[16];   // VestaHome's command being taken
 static volatile bool s_cpcVideo;   // the Carlinkit adapter's video on our screen (the probe; the UI's thread writes it)
 
 static volatile bool s_opened;   // our screen opened since the start (Android Auto over Wi-Fi waits for it)
+// VestaHome's "bt.pair on=1" (the user 2026-12-24: a phone keeps the services seen at its pairing - paired without
+// Android Auto's, it never called): the service shown while a phone is being paired, its calls not answered
+static volatile bool s_pairing;
 
 static void ShowVideo()
 {
@@ -265,6 +268,8 @@ static void Receive(const wchar_t* cmd)
         s_speed = _wtoi(v);
     } else if (!wcsncmp(cmd, L"aa.hold", 7) && VhapField(cmd, L"on", v, 4)) {   // OSMapsCE in our place (VestaHome asks)
         AaHold(v[0] == L'1');
+    } else if (!wcsncmp(cmd, L"bt.pair", 7) && VhapField(cmd, L"on", v, 4)) {
+        s_pairing = v[0] == L'1';
     } else if (!wcsncmp(cmd, L"quit", 4)) {
         DestroyWindow(s_addon.self);
     } else if (!wcsncmp(cmd, L"screen.open", 11)) {
@@ -1150,7 +1155,7 @@ static DWORD WINAPI WlThread(void*)
     AaTcp l = { ~0u, 0 };
     bool up = false;
     for (;;) {
-        if (!WifiActive()) {   // (the button off, our screen not opened yet, or held: the service and the port let go)
+        if (!WifiActive() && !s_pairing) {   // (the button off, our screen not opened yet, or held: the service and the port let go)
             if (up)
                 Log(L"AA BT: служба Android Auto снята");
             AaBtStop();
@@ -1169,6 +1174,10 @@ static DWORD WINAPI WlThread(void*)
                 Sleep(kWlRetryMs);
                 continue;
             }
+        }
+        if (!WifiActive()) {   // (shown for the pairing only)
+            Sleep(1000);
+            continue;
         }
         int r = AaBtWait(1000);
         WlGive(l.sock);   // (the phone back over TCP without the channel: taken too)
