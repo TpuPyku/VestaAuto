@@ -16,6 +16,7 @@
 #include "resample.h"   // the music 48 -> 44.1 kHz
 #include "vnav.h"   // VestaCore: the "nav" command (the top bar's turn), as OSMapsCE's
 #include "vlicense.h"
+#include "vlicwhy.h"
 #include "veq.h"
 #include "aatcp.h"   // Android Auto over Wi-Fi, the probe
 #include "aawl.h"    // wireless Android Auto: its start over Bluetooth
@@ -176,10 +177,12 @@ static void HideVideo()   // our screen away (MUTE twice, "screen.close"): the o
     Log(s_leaving ? L"AA: экран убран" : L"AA: экран убран, сеанс держится (значок Android Auto вернёт)");
 }
 
+static bool s_keyFound;   // a key's file is there (the reason on the splash)
+
 static void SupportCheck()   // at the start
 {
-    s_support = LicenseUnitLevel(s_unit) >= LICENSE_SUPPORTER;   // (a subscriber's key or a co-author's)
-    Log(L"AA: ID ГУ %s, ключ поддержки %s", s_unit, s_support ? L"есть" : L"нет");
+    s_support = LicenseUnitLevel(s_unit, &s_keyFound) >= LICENSE_SUPPORTER;   // (a subscriber's key or a co-author's)
+    Log(L"AA: ID ГУ %s, ключ поддержки %s", s_unit, s_support ? L"есть" : s_keyFound ? L"не подходит" : L"нет");
 }
 
 static void SplashStop()   // its timer and look gone (the screen hidden, the session over)
@@ -197,8 +200,9 @@ static bool SplashStart()
     if (s_splashShown)
         return false;
     s_splashShown = true;
-    if (!s_unit[0])
-        SupportCheck();   // (the unit's ID - the MCU's machine ID - in the MCU ring a few seconds after VestaHome's start)
+    if (!s_support)
+        SupportCheck();   // (the unit's ID - the MCU's machine ID - in the MCU ring a few seconds after VestaHome's
+                          // start; or the key put there meanwhile)
     s_splash = SplashFor(s_support, s_speed);
     if (s_splash == SPLASH_NONE)
         return false;
@@ -1566,18 +1570,21 @@ static void PaintSplash(HDC dc)   // the QR code on the left (boosty), the text 
     Text(dc, SplashMeme(s_meme), 310, 105, 780, 195, 22, 400, RGB(232, 140, 60), DT_LEFT | DT_WORDBREAK);
     Text(dc, L"Поддержать проект: boosty.to/vesta_home", 310, 205, 790, 240, 22, 400, RGB(243, 241, 236),
          DT_LEFT | DT_SINGLELINE);
-    wchar_t s[120];
-    _snwprintf(s, 120, L"ID этой ГУ: %s", s_unit);
+    wchar_t s[240];
+    _snwprintf(s, 240, L"ID этой ГУ: %s", s_unit[0] ? s_unit : L"ещё не известен");
     Text(dc, s, 310, 245, 790, 280, 22, 700, RGB(243, 241, 236), DT_LEFT | DT_SINGLELINE);
-    Text(dc, L"Укажите ID в сообщении — пришлю ключ VestaLicense.key (в папку VestaHome), и заставки больше не будет.",
-         310, 285, 780, 360, 18, 400, RGB(163, 168, 176), DT_LEFT | DT_WORDBREAK);
+    LicenseWhy why = LicenseWhyNot(LICENSE_NONE, LICENSE_SUPPORTER, s_unit[0] != 0, s_keyFound);
+    _snwprintf(s, 240, L"Ключ: %s — %s.%s", why.what, why.todo,
+               s_keyFound ? L"" : L" Нет ключа — укажите ID в сообщении, пришлю, и заставки больше не будет.");
+    s[239] = 0;
+    Text(dc, s, 310, 282, 780, 362, 18, 400, RGB(163, 168, 176), DT_LEFT | DT_WORDBREAK);
     if (s_splash == SPLASH_ASK) {
         Button(dc, kSplashOk, L"Продолжить", RGB(200, 110, 40));
         Button(dc, kSplashCancel, L"Отмена", RGB(52, 56, 63));
         return;
     }
     DWORD left = kSplashMs - (GetTickCount() - s_splashAt);
-    _snwprintf(s, 120, L"Экран телефона через %u с", left > kSplashMs ? 0 : (left + 999) / 1000);
+    _snwprintf(s, 240, L"Экран телефона через %u с", left > kSplashMs ? 0 : (left + 999) / 1000);
     Text(dc, s, kSplashLeft.left, kSplashLeft.top, kSplashLeft.right, kSplashLeft.bottom, 22, 400, RGB(163, 168, 176),
          DT_LEFT | DT_SINGLELINE);
 }
