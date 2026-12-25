@@ -72,6 +72,7 @@ struct AaSession {
     int              configKeepLen;
     volatile bool    configAgain;                // AaVideoAgain: the kept set before the next frame
     int              videoSession, audioSession[AA_CHANNELS], frames;
+    unsigned __int64 soundTs;       // the phone's time of the piece given to the sound now, microseconds; 0 none
     bool             writeFailed;   // a write to the phone failed (logged): none more
     unsigned long    writeFailedAt; // the first one's tick
     volatile bool    stop;

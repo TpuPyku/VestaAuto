@@ -350,11 +350,11 @@ void AaOpenResponse(AaBuf* b)
     PbUint(b, 1, 0);
 }
 
-void AaSetupResponse(AaBuf* b)
+void AaSetupResponse(AaBuf* b, int unacked)
 {
     AaMessage(b, AA_SETUP_RESPONSE);
     PbUint(b, 1, 2);   // OK
-    PbUint(b, 2, 1);   // one frame at most not acknowledged
+    PbUint(b, 2, unacked);
     PbUint(b, 3, 0);
 }
 

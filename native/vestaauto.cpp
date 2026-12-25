@@ -28,7 +28,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.26" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.27" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -400,6 +400,7 @@ static void OnVideo(void*, const u8* au, int len)
 // ("sound"); the speech (navigation prompts): the radio turned down while it speaks ("voice", plugin-api.md 7.2)
 
 static PcmOut s_pcm[AA_CHANNELS];
+static PcmGap s_gap;   // the music's pieces: left out by the phone, late
 
 // The music's line beside the video's every 10 s over Wi-Fi (the tester 2026-12-10: the sound late up to 10 s at a
 // track's change - is it ours: held for the lead, dropped, or the phone sent nothing)
@@ -410,16 +411,20 @@ static void SoundLog()   // the session's thread (the sound's too)
         return;
     PcmStat st;
     PcmTake(&o, &st);
-    Log(L"AA звук: кусков %d, в очереди %d мс, пауз на запас %d (%lu мс, наибольшая %lu мс)%s, выброшено %d",
-        st.pieces, st.queuedMs, st.holds, st.heldMs, st.heldMax, o.held ? L", сейчас пауза" : L"", st.dropped);
+    PcmGap g = PcmGapTake(&s_gap);
+    Log(L"AA звук: кусков %d, в очереди %d мс, пауз на запас %d (%lu мс, наибольшая %lu мс)%s, выброшено %d; "
+        L"телефон пропустил %d (%d мс), наибольшее ожидание куска %lu мс",
+        st.pieces, st.queuedMs, st.holds, st.heldMs, st.heldMax, o.held ? L", сейчас пауза" : L"", st.dropped,
+        g.lost, g.lostMs, g.lateMax);
 }
 static bool   s_speech;   // a prompt's "voice on=1" sent, its "on=0" not yet
 
 // The music at the unit's own rate (2026-11-17, the user: "через АА работает хуже чем через БТ"): the phone's 48 kHz
 // turned into 44.1 kHz here (resample.cpp), as VestaHome's player plays, not by the system's crude conversion.
 enum { kMediaOut = 44100, kRsFrames = 4096 };
-// The sound's lead over Wi-Fi (the tester's log 2026-12-07: the stream's gaps mostly 0.1-0.5 s, up to 0.73 s)
-enum { kWifiLeadMs = 600 };
+// The sound's lead over Wi-Fi (the tester's log 2026-12-07: the stream's gaps mostly 0.1-0.5 s, up to 0.73 s; VHC27
+// 2026-12-25: 0.6 s ran dry 27 times in an hour)
+enum { kWifiLeadMs = 800 };
 static Resampler s_rs;
 static bool      s_rsReady;
 static short     s_rsOut[(kRsFrames + 64) * 2];
@@ -448,7 +453,7 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
     bool media = ch == AA_CH_MEDIA;
     if (event != AA_SOUND_DATA) {
         if (media && event == AA_SOUND_START)
-            s_rsReady = false;   // (a new stream: no tail of the last)
+            s_rsReady = false, PcmGapInit(&s_gap);   // (a new stream: no tail of the last)
         if (event == AA_SOUND_STOP)
             PcmFlush(&o);   // (a tail held for the lead: played)
         PostMessage(s_addon.self, WM_AASOUND, ch, event == AA_SOUND_START);
@@ -460,6 +465,8 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
     }
     if (!o.leadMs && s_wifiOn)   // (Wi-Fi's gaps: aasound.h PcmHoldBefore; the cable - played as it comes)
         PcmSetLead(&o, kWifiLeadMs);
+    if (media)
+        PcmGapAdd(&s_gap, s_aa->soundTs, (int)((__int64)len * 1000000 / (48000 * 4)), GetTickCount());
     if (media)
         MediaPlay(o, pcm, len);
     else

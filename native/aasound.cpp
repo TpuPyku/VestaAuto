@@ -131,6 +131,34 @@ void PcmTake(PcmOut* o, PcmStat* s)
     o->droppedTaken = o->dropped;
 }
 
+void PcmGapInit(PcmGap* g)
+{
+    memset(g, 0, sizeof(*g));
+}
+
+void PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now)
+{
+    enum { kStepUs = 25000, kPauseUs = 5000000 };
+    if (g->any && now - g->at > g->lateMax)
+        g->lateMax = now - g->at;
+    g->any = true;
+    g->at = now;
+    __int64 miss = tsUs && g->next ? (__int64)(tsUs - g->next) : 0;
+    if (miss > kStepUs && miss < kPauseUs) {
+        g->lost++;
+        g->lostMs += (int)(miss / 1000);
+    }
+    g->next = tsUs ? tsUs + lenUs : 0;
+}
+
+PcmGap PcmGapTake(PcmGap* g)
+{
+    PcmGap was = *g;
+    g->lost = g->lostMs = 0;
+    g->lateMax = 0;
+    return was;
+}
+
 void PcmClose(PcmOut* o)
 {
     if (o->h) {

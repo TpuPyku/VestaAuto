@@ -263,7 +263,7 @@ static bool Video(AaSession* s, int id, u8* body, int len)   // false: not answe
 {
     Reply r;
     if (id == AA_SETUP_REQUEST) {
-        AaSetupResponse(&r.b);
+        AaSetupResponse(&r.b, 1);
         Send(s, AA_CH_VIDEO, r.b);
         Reply f;
         AaVideoFocus(&f.b);
@@ -325,12 +325,13 @@ static void Tell(AaSession* s, int ch, int event, const u8* pcm, int len)
         s->sound(s->soundCtx, ch, event, pcm, len);
 }
 
-// A sound channel: set up, its PCM to the player and acknowledged (on receipt: the player keeps its own queue)
+// A sound channel: set up, its PCM to the player and acknowledged (first: a full queue of the player holds this
+// thread, and the phone sent no more meanwhile - VHC27)
 static bool Sound(AaSession* s, int ch, int id, const u8* body, int len)
 {
     Reply r;
     if (id == AA_SETUP_REQUEST) {
-        AaSetupResponse(&r.b);
+        AaSetupResponse(&r.b, AA_SOUND_UNACKED);
     } else if (id == AA_START) {
         s->audioSession[ch] = (int)PbGet(body, len, 1, 0);
         Tell(s, ch, AA_SOUND_START, NULL, 0);
@@ -338,9 +339,14 @@ static bool Sound(AaSession* s, int ch, int id, const u8* body, int len)
         Tell(s, ch, AA_SOUND_STOP, NULL, 0);
     } else if (id == AA_MEDIA || id == AA_MEDIA_TS) {
         int skip = id == AA_MEDIA_TS ? 8 : 0;
+        AaMediaAck(&r.b, s->audioSession[ch]);
+        Send(s, ch, r.b);
+        s->soundTs = 0;
+        for (int i = 0; i < skip && len >= skip; i++)
+            s->soundTs = s->soundTs << 8 | body[i];
         if (len > skip)
             Tell(s, ch, AA_SOUND_DATA, body + skip, len - skip);
-        AaMediaAck(&r.b, s->audioSession[ch]);
+        return true;
     } else {
         return false;
     }

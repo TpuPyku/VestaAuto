@@ -8,7 +8,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 
-enum { kPcmSlots = 16, kPcmWaitMs = 200 };
+// (32 slots: a Wi-Fi lead and the burst after a gap; with 16 the lead alone filled them - each piece held the session)
+enum { kPcmSlots = 32, kPcmWaitMs = 200 };
 
 struct PcmOut {
     HWAVEOUT h;          // NULL - closed
@@ -33,6 +34,20 @@ struct PcmStat {
     DWORD heldMs, heldMax;
 };
 void PcmTake(PcmOut* o, PcmStat* s);
+
+// The pieces' times from the phone (VHC27 2026-12-25: is the missing sound late, or never sent): a step in them longer
+// than the piece before - left out by the phone (over 5 s: the music was paused); lateMax - the longest wait between two
+// pieces' coming. Pure.
+struct PcmGap {
+    unsigned __int64 next;      // the time the next piece should have, 0 not known
+    DWORD            at;        // the last piece came (its tick)
+    bool             any;
+    int              lost, lostMs;
+    DWORD            lateMax;
+};
+void   PcmGapInit(PcmGap* g);
+void   PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now);   // tsUs 0: a piece with no time
+PcmGap PcmGapTake(PcmGap* g);   // the numbers since the last take
 
 // The lead (the tester 2026-12-08: Android Auto over Wi-Fi stuttered - the stream stops up to 0.7 s at times, a queue
 // played as it comes runs dry): the sound held at the start and whenever the queue ran dry, till leadMs are queued.

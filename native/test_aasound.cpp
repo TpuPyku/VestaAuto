@@ -42,11 +42,11 @@ int main()
 
     Check(PcmOpen(&o, 16000, 1), "open again (16 kHz mono)");
     for (int i = 0; i < kPcmSlots; i++)
-        PcmPlay(&o, s_second, 3200);   // (16 x 0.1 s)
+        PcmPlay(&o, s_second, 3200);   // (32 x 0.1 s)
     t = GetTickCount();
     took = PcmPlay(&o, s_second, 6400);   // (the first one done within the wait: room for a bigger one)
     Check(took && o.dropped == 0 && GetTickCount() - t < kPcmWaitMs, "a full queue: the next piece waits for the first");
-    Sleep(2200);
+    Sleep(3800);
     Check(PcmQueued(&o) == 0, "played out: nothing queued");
     Check(PcmPlay(&o, s_second, 3200) && PcmQueued(&o) == 1, "a played buffer used again");
     PcmClose(&o);
@@ -125,6 +125,33 @@ int main()
     PcmTake(&o, &st);
     Check(st.dropped == 1 && o.dropped == 3, "1 dropped since the take");
     PcmClose(&o);
+
+    // over Wi-Fi: the lead and as much again of a late burst fit the slots (a piece: 2048 frames of 48 kHz)
+    Check(kPcmSlots * 2048 / 48 >= 1300, "the slots hold the lead and a burst after a gap");
+
+    // the pieces' times: what the phone left out, how late they come (VHC27)
+    PcmGap g;
+    PcmGapInit(&g);
+    PcmGapAdd(&g, 1000000, 40000, 100);
+    PcmGapAdd(&g, 1040000, 40000, 140);
+    Check(g.lost == 0 && g.lateMax == 40, "piece after piece: nothing lost, 40 ms between them");
+    PcmGapAdd(&g, 1080000, 40000, 900);
+    Check(g.lost == 0 && g.lateMax == 760, "late by the link: not lost");
+    PcmGapAdd(&g, 1720000, 40000, 910);
+    Check(g.lost == 1 && g.lostMs == 600 && g.lateMax == 760, "0.6 s missing in the times: left out by the phone");
+    PcmGapAdd(&g, 1780000, 40000, 950);
+    Check(g.lost == 1, "a 20 ms step: the clock's roughness, not a loss");
+    PcmGapAdd(&g, 9000000, 40000, 990);
+    Check(g.lost == 1 && g.lostMs == 600, "seconds missing: the music was paused");
+    PcmGapAdd(&g, 500, 40000, 1000);
+    Check(g.lost == 1, "a time back: another stream");
+    PcmGapAdd(&g, 0, 40000, 1040);
+    PcmGapAdd(&g, 700500, 40000, 1080);
+    Check(g.lost == 1, "a piece with no time: the next one not compared");
+    PcmGap t2 = PcmGapTake(&g);
+    Check(t2.lost == 1 && t2.lostMs == 600 && g.lost == 0 && g.lostMs == 0 && g.lateMax == 0, "taken: counted afresh");
+    PcmGapAdd(&g, 740500 + 100000, 40000, 1120);
+    Check(g.lost == 1 && g.lostMs == 100 && g.lateMax == 40, "... the last piece still known");
 
     // the microphone: the unit's input 1 (sheet 19: 0 silent, 1 has sound), the mapper when there is no second one
     Check(MicDevice(5) == 1 && MicDevice(2) == 1, "several inputs: device 1");

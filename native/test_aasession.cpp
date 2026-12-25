@@ -364,9 +364,12 @@ static void OnVideo(void*, const u8* au, int len)
     }
 }
 
+static AaSession s_s;
 static int s_soundStarts[AA_CHANNELS], s_soundStops[AA_CHANNELS], s_soundData[AA_CHANNELS];
 static u8  s_pcm[AA_CHANNELS][8];
 static int s_pcmLen[AA_CHANNELS];
+static int s_acksAtSound;            // the phone had a media acknowledgement when the last piece went to the player
+static unsigned __int64 s_soundTs;   // ... its time (the session's soundTs)
 
 static void OnSound(void*, int ch, int event, const u8* pcm, int len)
 {
@@ -376,6 +379,8 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
         s_soundStops[ch]++;
     else {
         s_soundData[ch]++;
+        s_acksAtSound = Got(AA_CH_MEDIA, AA_MEDIA_ACK) != NULL;
+        s_soundTs = s_s.soundTs;
         s_pcmLen[ch] = len;
         memcpy(s_pcm[ch], pcm, len < 8 ? len : 8);
     }
@@ -383,7 +388,6 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
 
 // ---- the tests
 
-static AaSession s_s;
 static char *s_cert, *s_key;
 static int s_certLen, s_keyLen;
 
@@ -833,6 +837,29 @@ static void OnNative(void*)
     s_native++;
 }
 
+static void TestSoundAck()   // (VHC27: the player's full queue held each acknowledgement - the phone sent no more)
+{
+    Phone(0);
+    Open();
+    AaConnect(&s_s, "seed", 4);
+    s_s.sound = OnSound;
+    s_logN = 0;
+    s_acksAtSound = 0;
+    s_soundTs = 0;
+    static const u8 ts[12] = { 0, 0, 0, 0, 0, 1, 0, 2, 9, 9, 9, 9 };
+    Send(AA_CH_MEDIA, AA_SETUP_REQUEST, (const u8*)"\x08\x01", 2);
+    Send(AA_CH_MEDIA, AA_MEDIA_TS, ts, sizeof(ts));
+    s_endWhenEmpty = true;
+    AaRun(&s_s);
+    s_endWhenEmpty = false;
+    const Heard_* setup = Got(AA_CH_MEDIA, AA_SETUP_RESPONSE);
+    Check(setup && PbGet(setup->b, setup->bl, 2, 0) == AA_SOUND_UNACKED, "sound: several pieces on their way at once");
+    Check(s_acksAtSound == 1, "sound: a piece acknowledged before it goes to the player");
+    Check(s_soundTs == 65538, "sound: the piece's time (big-endian, microseconds)");
+    memset(s_soundData, 0, sizeof(s_soundData));
+    AaClose(&s_s);
+}
+
 static void TestRest()
 {
     Phone(0);
@@ -1044,6 +1071,7 @@ int main()
     TestWholeTcp();
     TestRefused();
     TestBigFrame();
+    TestSoundAck();
     TestRest();
     TestTlsRefused();
     TestLateVersion();

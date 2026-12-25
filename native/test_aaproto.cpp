@@ -130,8 +130,10 @@ static void TestMessages()
           "version response: short or another message - false");
     AaOpenResponse(Fresh());
     Check(Is(s_b, "00080800"), "channel open: OK");
-    AaSetupResponse(Fresh());
+    AaSetupResponse(Fresh(), 1);
     Check(Is(s_b, "8003 0802 1001 1800"), "setup: OK, 1 unacked, config 0");
+    AaSetupResponse(Fresh(), AA_SOUND_UNACKED);
+    Check(Is(s_b, "8003 0802 1008 1800"), "setup of a sound: 8 pieces unacked (Wi-Fi: not one a round trip)");
     AaVideoFocus(Fresh());
     Check(Is(s_b, "8008 0801 1000"), "video focus");
     AaVideoFocus(Fresh(), false);

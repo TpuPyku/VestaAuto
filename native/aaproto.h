@@ -89,7 +89,10 @@ enum { AA_PIXEL_ASPECT_E4 = 11060 };
 // pixelAspectE4: the pixel told to the phone (AA_PIXEL_ASPECT_E4); 0 - not told (square, as before 2026-12-18).
 void AaDiscoveryResponse(AaBuf* b, const char* name, const char* btAddr, int pixelAspectE4);  // the services offered (OpenAuto's set, bench 2026-11-13)
 void AaOpenResponse(AaBuf* b);
-void AaSetupResponse(AaBuf* b);
+// unacked: the pieces the phone may send ahead of our acknowledgements. A sound's AA_SOUND_UNACKED (VHC27 2026-12-25:
+// with one a piece of 43 ms waited for each round trip over Wi-Fi - the phone left sound out); the video keeps 1.
+enum { AA_SOUND_UNACKED = 8 };
+void AaSetupResponse(AaBuf* b, int unacked);
 void AaVideoFocus(AaBuf* b, bool projected = true);   // false: the unit's own screen in front
 void AaMediaAck(AaBuf* b, int session);
 void AaSensorStartResponse(AaBuf* b);
