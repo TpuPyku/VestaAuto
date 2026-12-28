@@ -129,3 +129,8 @@ bool AawlApConf(const char* ini, char* ssid, char* key)
         strcpy(ssid, "VestaHome");
     return AaIniText(ini, "wifi.ap.pass", key, 65) && strlen(key) >= 8;
 }
+
+bool AawlWanted(const AawlState& s)
+{
+    return s.on && !s.held && !s.cable && (s.shown || s.session || s.sinceMs < (unsigned long)kAawlKeepMs);
+}

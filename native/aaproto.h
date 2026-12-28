@@ -92,6 +92,8 @@ void AaOpenResponse(AaBuf* b);
 // unacked: the pieces the phone may send ahead of our acknowledgements. A sound's AA_SOUND_UNACKED (VHC27 2026-12-25:
 // with one a piece of 43 ms waited for each round trip over Wi-Fi - the phone left sound out); the video keeps 1.
 enum { AA_SOUND_UNACKED = 8 };
+// ... a frame's: one at a time the video stood for every round trip (HU 2026-12-27); 4 - at most 0.13 s ahead
+enum { AA_VIDEO_UNACKED = 4 };
 void AaSetupResponse(AaBuf* b, int unacked);
 void AaVideoFocus(AaBuf* b, bool projected = true);   // false: the unit's own screen in front
 void AaMediaAck(AaBuf* b, int session);

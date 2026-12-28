@@ -58,6 +58,13 @@ struct AawlAttr {
 };
 void AawlSdp(int channel, AawlAttr* out);   // service class (the UUID), protocols, browse group, name
 
+// The wireless start wanted (the Bluetooth service shown, VestaHome's access point asked for): the button on Wi-Fi and
+// not held, no session by cable, and - our screen open, a session over Wi-Fi, or either of them less than kAawlKeepMs ago
+// (sinceMs). Away for longer - all let go: the phone not called (the user 2026-12-28).
+enum { kAawlKeepMs = 60000 };
+struct AawlState { bool on, held, shown, session, cable; unsigned long sinceMs; };
+bool AawlWanted(const AawlState& s);
+
 void AawlMacText(const u8* mac, char* out);   // "00:1a:2b:c4:ff:09" (out: 18 bytes)
 // VestaHome.ini's access point (wifi.ap.ssid, "VestaHome" when none; wifi.ap.pass): false - no password of 8+ there
 bool AawlApConf(const char* ini, char* ssid, char* key);

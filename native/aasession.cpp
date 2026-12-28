@@ -263,7 +263,7 @@ static bool Video(AaSession* s, int id, u8* body, int len)   // false: not answe
 {
     Reply r;
     if (id == AA_SETUP_REQUEST) {
-        AaSetupResponse(&r.b, 1);
+        AaSetupResponse(&r.b, AA_VIDEO_UNACKED);
         Send(s, AA_CH_VIDEO, r.b);
         Reply f;
         AaVideoFocus(&f.b);

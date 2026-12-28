@@ -93,31 +93,17 @@ static bool Host(AaIp ip, AaIp own, AaIp mask)   // a phone's possible address i
     return (ip & mask) == (own & mask) && ip != own && (ip & ~mask) != 0 && (ip & ~mask) != (~mask & 0xFFFFFFFFUL);
 }
 
-int AaWifiCandidates(AaIp manual, const AaIp* gw, int gwN, const AaIp* arp, int arpN, AaIp own, AaIp mask, int from,
-                     int to, AaIp* out, int cap)
+int AaWifiCandidates(AaIp manual, const AaIp* arp, int arpN, AaIp own, AaIp mask, int from, int to, AaIp* out, int cap)
 {
     int n = 0;
     if (manual && manual != own)
         n = Add(manual, out, n, cap);
-    for (int i = 0; i < gwN; i++)
-        if (gw[i] && gw[i] != own)
-            n = Add(gw[i], out, n, cap);
     for (int i = 0; i < arpN; i++)
         if (Host(arp[i], own, mask))
             n = Add(arp[i], out, n, cap);
     for (int k = from; k <= to && !((AaIp)k & mask); k++)
         if (Host((own & mask) | (AaIp)k, own, mask))
             n = Add((own & mask) | (AaIp)k, out, n, cap);
-    return n;
-}
-
-int AaRoutes(const DWORD* table, AaIp* out, int cap)
-{
-    const DWORD* row = table + 1;
-    int n = 0;
-    for (DWORD i = 0; i < table[0] && i < 64 && n < cap; i++, row += 14)
-        if (!row[0] && !row[1] && row[3])   // (dest 0.0.0.0/0, a next hop)
-            out[n++] = ntohl(row[3]);
     return n;
 }
 
@@ -407,9 +393,9 @@ static int Rows(const DWORD* table, AaIp* out, int cap)   // the table's valid a
     return n;
 }
 
-typedef DWORD (WINAPI* GetTableFn)(void* table, ULONG* size, BOOL order);   // GetIpNetTable, GetIpForwardTable
+typedef DWORD (WINAPI* GetTableFn)(void* table, ULONG* size, BOOL order);   // GetIpNetTable
 
-static DWORD s_table[1 + 14 * 64];   // (its count, then up to 128 ARP rows of 6 DWORDs or 64 routes of 14)
+static DWORD s_table[1 + 6 * 128];   // (its count, then up to 128 ARP rows of 6 DWORDs)
 
 // iphlpapi's table getter name into s_table, then its rows by rows(): their count; -1: no iphlpapi / no such getter
 static int Table(const char* name, int (*rows)(const DWORD*, AaIp*, int), AaIp* out, int cap)
@@ -437,11 +423,6 @@ static int Table(const char* name, int (*rows)(const DWORD*, AaIp*, int), AaIp* 
 int AaArpTable(AaIp* out, int cap)
 {
     return Table("GetIpNetTable", Rows, out, cap);
-}
-
-int AaGateways(AaIp* out, int cap)
-{
-    return Table("GetIpForwardTable", AaRoutes, out, cap);
 }
 
 bool AaMacOf(const void* adapters, AaIp own, u8* mac)

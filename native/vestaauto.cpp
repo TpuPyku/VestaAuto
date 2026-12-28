@@ -28,7 +28,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.27" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.28" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -130,10 +130,25 @@ static wchar_t                 s_uiCmd[16];   // VestaHome's command being taken
 // a black screen) the splash stays.
 static volatile bool s_cpcVideo;   // the Carlinkit adapter's video on our screen (the probe; the UI's thread writes it)
 
-static volatile bool s_opened;   // our screen opened since the start (Android Auto over Wi-Fi waits for it)
+static volatile bool  s_shown;    // our screen open (Android Auto over Wi-Fi waits for it)
+static volatile DWORD s_awayAt;   // it was put away, or a session over Wi-Fi lost (GetTickCount | 1; 0 never)
 // VestaHome's "bt.pair on=1" (the user 2026-12-24: a phone keeps the services seen at its pairing - paired without
 // Android Auto's, it never called): the service shown while a phone is being paired, its calls not answered
 static volatile bool s_pairing;
+
+static void ScreenAway()   // (a moment later the wireless start is let go: aawl.h AawlWanted)
+{
+    if (s_shown)
+        s_awayAt = GetTickCount() | 1;
+    s_shown = false;
+}
+
+static volatile bool s_wifiWant;   // the choice "По Wi-Fi" (the UI's thread writes it), else by cable
+static void CableTell()   // by cable: VestaHome's driver for the phone on (it was found switched off - HU 2026-12-26)
+{
+    if (!s_wifiWant)
+        VhapSend(s_addon.vh, s_addon.self, L"phone.usb\ton=1");
+}
 
 static void ShowVideo()
 {
@@ -279,9 +294,11 @@ static void Receive(const wchar_t* cmd)
     } else if (!wcsncmp(cmd, L"screen.open", 11)) {
         AaHold(false);   // (our screen asked for: Android Auto wanted again)
         HoldCable(true);
-        s_opened = true;
+        s_shown = true;
+        CableTell();
         ShowVideo();
     } else if (!wcsncmp(cmd, L"screen.close", 12)) {
+        ScreenAway();
         HideVideo();
         HoldCable(false);
     } else if (!wcsncmp(cmd, L"key\t", 4)) {   // a wheel key while Android Auto is in front (the user 2026-11-17)
@@ -334,31 +351,36 @@ static char* ReadPem(const wchar_t* name, int* len)   // beside the exe; malloc'
     return ReadPath(path, len);
 }
 
-// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the button on our screen (kept: AAWifi.on beside the exe),
-// working only once our screen was opened (the user 2026-12-24: at each boot the unit offered Android Auto and the
-// phone connected its Bluetooth unasked, in the way of the Wi-Fi modem), then until the restart. The
+// ---- Android Auto over Wi-Fi (2026-12-03, aatcp.h): the choice "По кабелю" / "По Wi-Fi" on our screen (kept:
+// AAWifi.on beside the exe), working only while our screen is open or the session runs (the user 2026-12-24: at each
+// boot the phone connected its Bluetooth unasked; 2026-12-28: it kept calling after the exit too). One press sets all:
+// VestaHome's access point and its internet ("wifi.ap all=1"), back as it was after. The
 // wireless start (2026-12-08, aawl.h, below): the unit's Bluetooth offers Android Auto's service, the phone told the
 // unit's access point joins it and connects. The probe: the phone on the unit's access point (VestaHome's Wi-Fi:
-// "Точка доступа"), or the unit on the phone's hotspot (the phone: its gateway, tried first), with Android Auto's
+// "Точка доступа") with Android Auto's
 // developer "Start head unit server" (TCP 5277), looked for while no phone is on the cable; its session the cable's
 // own. Its video's rate logged every 10 s.
 enum { WM_AAWIFI = WM_APP + 5, kWifiWaitMs = 700, kRateMs = 10000 };
 static const wchar_t* kWifiFlag = L"AAWifi.on";   // beside the exe: the button on (kept across starts)
-static volatile bool s_wifiWant;   // the button on (the UI's thread writes it)
 // VestaHome's "aa.hold on=1" (the user 2026-12-11: OSMapsCE and Android Auto together are slow, the memory shared -
 // one of them closed when asked): no session, the phone's Wi-Fi tries left unanswered until "on=0" or our screen
 static volatile bool s_held;
-static bool WifiActive()   // the wireless start and the looks for the phone: wanted, asked for by hand, not held
-{
-    return s_wifiWant && s_opened && !s_held;
-}
+static volatile bool s_wifiKick;   // the button pressed: the wireless start begun anew (WlThread)
 static volatile bool s_wifiOn;     // a session runs over Wi-Fi (the session's thread writes it)
+static bool WifiActive()   // the wireless start and the looks for the phone
+{
+    AawlState s = { s_wifiWant, s_held, s_shown, s_wifiOn, s_session && !s_wifiOn,
+                    s_awayAt ? GetTickCount() - s_awayAt : ~0ul };
+    return AawlWanted(s);
+}
 static AaRate        s_rate;       // its video (the session's thread)
 static volatile int  s_fedPushed, s_fedShown;   // the decoder's numbers since the last rate's line (Stats adds them)
-static const RECT    kWifi = { 520, 380, 780, 444 };
+static const RECT    kWire = { 150, 236, 390, 300 }, kWifi = { 410, 236, 650, 300 };
 static const wchar_t* kCableLine = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
-static const wchar_t* kWifiLine = L"Android Auto по Wi-Fi: включите в VestaHome «Точку доступа» (Wi-Fi) — телефон, "
-                                  L"подключённый к ГУ по Bluetooth, подключится сам";
+static const wchar_t* kWifiLine = L"Точка ГУ готова — жду телефон, до минуты. Он должен быть сопряжён с ГУ по "
+                                  L"Bluetooth, Wi-Fi на нём включён";
+static const wchar_t* kWifiUpLine = L"Включаю точку доступа ГУ — около 20 секунд…";
+static const wchar_t* kWifiNoApLine = L"Точка доступа ГУ не поднялась — нажмите «По Wi-Fi» ещё раз";
 static HANDLE s_wlEv;   // set when a wireless phone's connection is taken (WlGive): the probe's pause cut short
 
 static void SoundLog();   // (the sound's numbers: after s_pcm)
@@ -969,6 +991,16 @@ static void WifiLine(const wchar_t* line)   // our screen's line (a literal: the
     PostMessage(s_addon.self, WM_AAWIFI, (WPARAM)line, 0);
 }
 
+// VestaHome's network for the wireless start: its access point up whatever its settings, the internet by the BT modem
+// while the session runs (link=1); off - all as it was, a minute later (now: at once)
+static void NetTell(bool on, bool now = false)
+{
+    if (on)
+        VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=1\tall=1\tlink=%d", s_wifiOn ? 1 : 0);
+    else
+        VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=0\tnow=%d", now ? 1 : 0);
+}
+
 static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its session (the cable's own), the rate logged
 {
     WifiLine(L"Телефон найден по Wi-Fi — подключаюсь");
@@ -976,8 +1008,10 @@ static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its sess
     memset(&s_rate, 0, sizeof(s_rate));
     s_fedPushed = s_fedShown = 0;
     s_wifiOn = true;
+    NetTell(true);
     Session(link, false);
     s_wifiOn = false;
+    NetTell(true);
     AaTcpClose(t);
 }
 
@@ -989,7 +1023,7 @@ static AaIp IniIp()   // the phone's address by hand: VestaAuto.ini beside the e
     return ip;
 }
 
-static void WifiLogLooked(const AaIp* list, int known, int n, int arpN, int gwN, AaIp own, DWORD ms)   // where it looked
+static void WifiLogLooked(const AaIp* list, int known, int n, int arpN, AaIp own, DWORD ms)   // where it looked
 {
     char a[16], o[16];
     wchar_t s[200] = L"";
@@ -998,28 +1032,26 @@ static void WifiLogLooked(const AaIp* list, int known, int n, int arpN, int gwN,
         _snwprintf(s + wcslen(s), 199 - wcslen(s), L" %S", a);
     }
     AaIpText(own, o);
-    Log(L"AA Wi-Fi: телефона нет на порту %d (точка ГУ %S; адресов проверено %d за %lu мс; шлюзов %d, ARP %d, "
-        L"известные:%s)", AA_WIFI_PORT, o, n, ms, gwN, arpN, known ? s : L" нет");
+    Log(L"AA Wi-Fi: телефона нет на порту %d (точка ГУ %S; адресов проверено %d за %lu мс; ARP %d, "
+        L"известные:%s)", AA_WIFI_PORT, o, n, ms, arpN, known ? s : L" нет");
 }
 
 // One look for the phone on the access point's net; found - its session (the cable's own), then a pause
 static void WifiTry()
 {
     static int s_misses;   // looks without the phone in a row (the log: the first, then every 12th - a minute)
-    AaIp own, mask, arp[128], gw[8], list[AA_WIFI_MAX], manual = IniIp();
-    int from, to, arpN = AaArpTable(arp, 128), gwN = AaGateways(gw, 8);   // (gw: the phone, its hotspot's client)
+    AaIp own, mask, arp[128], list[AA_WIFI_MAX], manual = IniIp();
+    int from, to, arpN = AaArpTable(arp, 128);
     AaWifiNet(&own, &mask, &from, &to);
     arpN = arpN < 0 ? 0 : arpN;
-    gwN = gwN < 0 ? 0 : gwN;
-    int known = AaWifiCandidates(manual, gw, gwN, arp, arpN, own, mask, 1, 0, list, AA_WIFI_MAX);
-    int n = AaWifiCandidates(manual, gw, gwN, arp, arpN, own, mask, from, to, list, AA_WIFI_MAX);
+    int known = AaWifiCandidates(manual, arp, arpN, own, mask, 1, 0, list, AA_WIFI_MAX);
+    int n = AaWifiCandidates(manual, arp, arpN, own, mask, from, to, list, AA_WIFI_MAX);
     AaTcp t = { ~0u, 1000 };   // (a read's second with nothing, as AOA1:)
     DWORD t0 = GetTickCount();
     int i = AaTcpStart() ? AaTcpFind(&t, list, n, AA_WIFI_PORT, AA_TCP_BATCH, kWifiWaitMs) : -1;
     if (i < 0) {
         if (s_misses++ % 12 == 0)
-            WifiLogLooked(list, known, n, arpN, gwN, own, GetTickCount() - t0);
-        WifiLine(kWifiLine);
+            WifiLogLooked(list, known, n, arpN, own, GetTickCount() - t0);
         WaitForSingleObject(s_wlEv, 3000);
         return;
     }
@@ -1109,22 +1141,22 @@ static void WlNoteLog(const AawlNote& n)
         Log(L"AA BT: сообщение телефона %d (не ждали)", n.id);
 }
 
-// The phone's channel open: VestaHome asked for its access point ("Настройки → Wi-Fi → Для Android Auto", the user
-// 2026-12-10; down a minute after the channel closes), up to 20 s for it - its address on the adapter (AaAdapterMac).
-enum { kWlApWaitMs = 20000 };
-static void WlApWait()
+// VestaHome's access point waited for - its address on the adapter (AaAdapterMac) - before the service is shown: a
+// phone calling while it was not up went away unanswered, and the stack then refused its next calls (HU 2026-12-26).
+enum { kWlApWaitMs = 40000, kWlTellMs = 30000 };
+static bool WlApWait()
 {
-    VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=1");
     AaIp own, mask;
     int from, to;
     u8 mac[6];
     AaWifiNet(&own, &mask, &from, &to);
     DWORD t0 = GetTickCount();
-    while (!AaAdapterMac(own, mac) && GetTickCount() - t0 < kWlApWaitMs)
+    bool up;
+    while (!(up = AaAdapterMac(own, mac)) && WifiActive() && GetTickCount() - t0 < kWlApWaitMs)
         Sleep(500);
     if (GetTickCount() - t0 >= 1000)
-        Log(L"AA BT: точка ГУ %s за %lu мс", AaAdapterMac(own, mac) ? L"поднялась" : L"не поднялась",
-            GetTickCount() - t0);
+        Log(L"AA BT: точка ГУ %s за %lu мс", up ? L"поднялась" : L"не поднялась", GetTickCount() - t0);
+    return up;
 }
 
 static void WlChannel(unsigned int listener)   // the phone's channel open: its messages answered while it lasts
@@ -1135,6 +1167,8 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
     AaBuf b;
     AawlNet net;
     WlApWait();
+    if (!s_wifiOn)
+        WifiLine(L"Телефон на связи по Bluetooth — передаю ему сеть ГУ");
     WlNet(&net);
     AaInit(&b, room, sizeof(room));
     AawlStartRequest(&b, net);
@@ -1149,11 +1183,12 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
             AaInit(&b, room, sizeof(room));
             AawlAnswer(net, id, body, len, &b, &note);
             WlNoteLog(note);
+            if (note.id == AAWL_CONNECT_STATUS && note.status && !s_wifiOn)
+                WifiLine(L"Телефон не смог войти в точку ГУ — пробует ещё раз");
             WlSend(b);
         }
     }
     Log(L"AA BT: телефон закрыл канал");
-    VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=0");   // (VestaHome: the access point down a minute later)
 }
 
 static DWORD WINAPI WlThread(void*)
@@ -1164,8 +1199,26 @@ static DWORD WINAPI WlThread(void*)
         return 0;
     }
     AaTcp l = { ~0u, 0 };
-    bool up = false;
+    bool up = false, asked = false;   // asked: VestaHome's network ours
+    DWORD told = 0;
     for (;;) {
+        bool active = WifiActive();
+        if (s_wifiKick && active) {
+            asked = up = false;
+            AaBtStop();
+        }
+        s_wifiKick = false;
+        if (asked && !active)
+            NetTell(false, !s_wifiWant);
+        if (active && (!asked || GetTickCount() - told >= kWlTellMs)) {   // (told again: VestaHome may have restarted)
+            NetTell(true);
+            told = GetTickCount();
+        }
+        if (active && !asked && !s_wifiOn) {
+            WifiLine(kWifiUpLine);
+            WifiLine(WlApWait() ? kWifiLine : kWifiNoApLine);
+        }
+        asked = active;
         if (!WifiActive() && !s_pairing) {   // (the button off, our screen not opened yet, or held: the service and the port let go)
             if (up)
                 Log(L"AA BT: служба Android Auto снята");
@@ -1194,7 +1247,11 @@ static DWORD WINAPI WlThread(void*)
         WlGive(l.sock);   // (the phone back over TCP without the channel: taken too)
         if (r > 0)
             WlChannel(l.sock);
-        if (r != 0)   // (the channel over, or refused: served anew)
+        if (r < 0) {   // (refused, or gone before it opened: served at once the stack refused every next call too, after
+            AaBtStop();   // a pause it took them - HU 2026-12-26)
+            Sleep(2000);
+        }
+        if (r != 0)   // (the channel over: served anew)
             up = false;
     }
 }
@@ -1447,6 +1504,9 @@ static void AaScreen(bool on)
     }
     bool front = IsWindowVisible(s_own) != FALSE;
     KillTimer(s_addon.self, TIMER_BYE);
+    bool lost = s_wifiOn && !s_leaving && !s_aa->byeDone;   // the air's fault, not an exit: looked for again
+    if (lost)
+        s_awayAt = GetTickCount() | 1;
     s_leaving = false;
     HideVideo();
     SplashStop();
@@ -1464,7 +1524,7 @@ static void AaScreen(bool on)
                    : s_aa->hung ? L"Телефон не отвечает. Выньте кабель и вставьте снова — Android Auto вернётся"
                               : L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
     InvalidateRect(s_own, NULL, FALSE);
-    if (front) {
+    if (front && !lost) {   // (lost: our screen stays, the phone's comes back by itself)
         ShowWindow(s_own, SW_HIDE);
         VhapSend(s_addon.vh, s_addon.self, L"back");
     }
@@ -1486,6 +1546,8 @@ static LRESULT CALLBACK VideoProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)   /
 
 // ---- the screen (no phone: how to connect it, "Назад")
 
+static void Button(HDC dc, const RECT& r, const wchar_t* s, COLORREF bg);
+
 static void PaintIdle(HDC dc)
 {
     RECT r = { 0, 0, 800, 480 };
@@ -1493,22 +1555,20 @@ static void PaintIdle(HDC dc)
     FillRect(dc, &r, bg);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(243, 241, 236));
-    RECT t = { 40, 120, 760, 200 };
+    RECT t = { 40, 50, 760, 110 };
     DrawText(dc, L"Android Auto", -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    RECT l = { 40, 200, 760, 300 };
+    RECT l = { 40, 130, 760, 220 };
     DrawText(dc, s_line, -1, &l, DT_CENTER | DT_WORDBREAK);
     SetTextColor(dc, RGB(163, 168, 176));
-    RECT h = { 40, 300, 760, 360 };
+    RECT h = { 40, 316, 760, 370 };
     DrawText(dc, L"В VestaHome без отключения кабеля — MUTE дважды; обратно — значок Android Auto", -1, &h,
              DT_CENTER | DT_WORDBREAK);
     SetTextColor(dc, RGB(243, 241, 236));
     FillRect(dc, &kBack, btn);
     RECT b = kBack;
     DrawText(dc, L"Назад", -1, &b, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    FillRect(dc, &kWifi, btn);   // the probe's button (VestaAuto's own setting, not VestaHome's bottom bar)
-    RECT w = { kWifi.left, kWifi.top + 12, kWifi.right, kWifi.bottom };
-    DrawText(dc, s_wifiWant ? L"Android Auto\nпо Wi-Fi: вкл" : L"Android Auto\nпо Wi-Fi: выкл", -1, &w,
-             DT_CENTER | DT_WORDBREAK);
+    Button(dc, kWire, L"По кабелю", s_wifiWant ? RGB(52, 56, 63) : RGB(200, 110, 40));   // (the chosen one lit)
+    Button(dc, kWifi, L"По Wi-Fi", s_wifiWant ? RGB(200, 110, 40) : RGB(52, 56, 63));
     DeleteObject(bg);
     DeleteObject(btn);
 }
@@ -1610,12 +1670,15 @@ static void Stats()   // the video's numbers into the log while it shows
         st.shown, st.shown / 2, st.latAvg, st.latMax, st.cpu, st.bus, st.qos);
 }
 
-static void WifiToggle()   // the button: Bluetooth's service and the probe's looks on Wi-Fi, or no more
-{
-    s_wifiWant = !s_wifiWant;
-    WifiFlag(s_wifiWant);
-    Log(L"AA Wi-Fi: %s", s_wifiWant ? L"включено - служба Bluetooth и поиск телефона у точки ГУ" : L"выключено");
-    wcscpy(s_line, s_wifiWant ? kWifiLine : kCableLine);
+static void WayPick(bool wifi)   // the buttons: by Wi-Fi - the access point, Bluetooth's service, the looks (WlThread);
+{                                // by cable - all that let go at once, the phone's driver on. The chosen one again - anew.
+    s_wifiWant = wifi;
+    s_wifiKick = true;
+    if (wifi != WifiFlagged())
+        WifiFlag(wifi);
+    Log(L"AA: выбрано - %s", wifi ? L"по Wi-Fi" : L"по кабелю");
+    wcscpy(s_line, wifi ? kWifiUpLine : kCableLine);
+    CableTell();
     InvalidateRect(s_own, NULL, FALSE);
 }
 
@@ -1645,9 +1708,10 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_WINDOWPOSCHANGED: {   // shown by VestaHome (its icon) or hidden (MUTE twice: no "screen.close" then)
         const WINDOWPOS* w = (const WINDOWPOS*)lp;
         if (w->flags & SWP_SHOWWINDOW) {
-            s_opened = true;
+            s_shown = true;
             ShowVideo();
         } else if (w->flags & SWP_HIDEWINDOW) {
+            ScreenAway();
             if (s_splash != SPLASH_NONE)   // (away during the splash: the phone's screen next time, no splash again)
                 SplashStop();
             HideVideo();
@@ -1668,7 +1732,9 @@ static LRESULT CALLBACK OwnProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if (!s_aaLive && PtInRect(&kWifi, p))
-            WifiToggle();
+            WayPick(true);
+        if (!s_aaLive && PtInRect(&kWire, p))
+            WayPick(false);
         if (!s_aaLive && PtInRect(&kBack, p)) {
             ShowWindow(s_own, SW_HIDE);
             VhapSend(s_addon.vh, s_addon.self, L"back");

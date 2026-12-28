@@ -230,6 +230,29 @@ static void TestApConf()
     Check(AawlApConf(longer, ssid, key) && strlen(ssid) == 32 && strlen(key) == 64, "too long: cut to 32 / 64");
 }
 
+static void TestWanted()
+{
+    AawlState s = { true, false, true, false, false, ~0ul };
+    Check(AawlWanted(s), "the screen open: wanted");
+    s.shown = false;
+    Check(!AawlWanted(s), "never opened, or away for long: not");
+    s.sinceMs = kAawlKeepMs - 1;
+    Check(AawlWanted(s), "just away: a minute yet");
+    s.sinceMs = kAawlKeepMs;
+    Check(!AawlWanted(s), "the minute over: not");
+    s.session = true;
+    Check(AawlWanted(s), "a session over Wi-Fi with the screen away: wanted");
+    s.cable = true;
+    Check(!AawlWanted(s), "a session by cable: not");
+    s.cable = false;
+    s.held = true;
+    Check(!AawlWanted(s), "held (OSMapsCE): not");
+    s.held = false;
+    s.on = false;
+    s.shown = true;
+    Check(!AawlWanted(s), "the button on the cable: not");
+}
+
 int main()
 {
     TestMessages();
@@ -242,6 +265,7 @@ int main()
     TestSdp();
     TestMac();
     TestApConf();
+    TestWanted();
     printf("test_aawl: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }
