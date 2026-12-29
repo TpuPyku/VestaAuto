@@ -28,7 +28,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.29" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.30" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -38,7 +38,7 @@ static void Receive(const wchar_t* cmd);
 static LRESULT s_reply;   // what VestaHome gets back for its message: 2 - a key taken (Receive)
 static VhapAddon s_addon = { NULL, NULL, L"id=VestaAuto\tname=Android Auto\tver=" VA_VER, Receive };   // (id = the folder)
 static HWND    s_own, s_video;
-static wchar_t s_line[160] = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
+static wchar_t s_line[160] = L"Подключите телефон кабелем";
 
 // ---- the log (VestaLogs on the card, a file per boot; none when "Журналы" are off in VestaHome)
 
@@ -376,11 +376,10 @@ static bool WifiActive()   // the wireless start and the looks for the phone
 static AaRate        s_rate;       // its video (the session's thread)
 static volatile int  s_fedPushed, s_fedShown;   // the decoder's numbers since the last rate's line (Stats adds them)
 static const RECT    kWire = { 150, 236, 390, 300 }, kWifi = { 410, 236, 650, 300 };
-static const wchar_t* kCableLine = L"Подключите телефон кабелем — он сам перейдёт в Android Auto";
-static const wchar_t* kWifiLine = L"Точка ГУ готова — жду телефон, до минуты. Он должен быть сопряжён с ГУ по "
-                                  L"Bluetooth, Wi-Fi на нём включён";
-static const wchar_t* kWifiUpLine = L"Включаю точку доступа ГУ — около 20 секунд…";
-static const wchar_t* kWifiNoApLine = L"Точка доступа ГУ не поднялась — нажмите «По Wi-Fi» ещё раз";
+static const wchar_t* kCableLine = L"Подключите телефон кабелем";
+static const wchar_t* kWifiLine = L"Жду телефон. Он должен быть сопряжён с ГУ, Wi-Fi на нём включён";
+static const wchar_t* kWifiUpLine = L"Включаю точку доступа…";
+static const wchar_t* kWifiNoApLine = L"Точка доступа не включилась. Нажмите «По Wi-Fi» ещё раз";
 static HANDLE s_wlEv;   // set when a wireless phone's connection is taken (WlGive): the probe's pause cut short
 
 static void SoundLog();   // (the sound's numbers: after s_pcm)
@@ -1003,7 +1002,7 @@ static void NetTell(bool on, bool now = false)
 
 static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its session (the cable's own), the rate logged
 {
-    WifiLine(L"Телефон найден по Wi-Fi — подключаюсь");
+    WifiLine(L"Подключаюсь к телефону…");
     AaLink link = { t, AaTcpRead, AaTcpWrite };
     memset(&s_rate, 0, sizeof(s_rate));
     s_fedPushed = s_fedShown = 0;
@@ -1168,7 +1167,7 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
     AawlNet net;
     WlApWait();
     if (!s_wifiOn)
-        WifiLine(L"Телефон на связи по Bluetooth — передаю ему сеть ГУ");
+        WifiLine(L"Телефон найден, подключаю его к Wi-Fi…");
     WlNet(&net);
     AaInit(&b, room, sizeof(room));
     AawlStartRequest(&b, net);
@@ -1184,7 +1183,7 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
             AawlAnswer(net, id, body, len, &b, &note);
             WlNoteLog(note);
             if (note.id == AAWL_CONNECT_STATUS && note.status && !s_wifiOn)
-                WifiLine(L"Телефон не смог войти в точку ГУ — пробует ещё раз");
+                WifiLine(L"Телефон не подключился к Wi-Fi, пробую ещё раз");
             WlSend(b);
         }
     }
@@ -1449,7 +1448,7 @@ static void CpcSession(HANDLE h)
     free(r);
 }
 
-static const wchar_t* kCpcLine = L"Адаптер Carlinkit подключён — проба: подключите телефон к адаптеру";
+static const wchar_t* kCpcLine = L"Подключите телефон к адаптеру Carlinkit";
 
 static DWORD WINAPI CpcThread(void*)
 {
@@ -1520,9 +1519,9 @@ static void AaScreen(bool on)
     s_uiStep = L"AaScreen";
     if (!front)   // our screen not open: the cable the phone's again (its tethering), the icon takes it back
         HoldCable(false);
-    wcscpy(s_line, s_wifiOn ? L"Телефон по Wi-Fi отключился — ищу снова"
-                   : s_aa->hung ? L"Телефон не отвечает. Выньте кабель и вставьте снова — Android Auto вернётся"
-                              : L"Телефон отключён. Подключите кабель снова — Android Auto вернётся");
+    wcscpy(s_line, s_wifiOn ? L"Телефон отключился, жду его снова"
+                   : s_aa->hung ? L"Телефон не отвечает. Выньте кабель и вставьте снова"
+                              : L"Телефон отключён. Подключите кабель снова");
     InvalidateRect(s_own, NULL, FALSE);
     if (front && !lost) {   // (lost: our screen stays, the phone's comes back by itself)
         ShowWindow(s_own, SW_HIDE);
@@ -1561,7 +1560,7 @@ static void PaintIdle(HDC dc)
     DrawText(dc, s_line, -1, &l, DT_CENTER | DT_WORDBREAK);
     SetTextColor(dc, RGB(163, 168, 176));
     RECT h = { 40, 316, 760, 370 };
-    DrawText(dc, L"В VestaHome без отключения кабеля — MUTE дважды; обратно — значок Android Auto", -1, &h,
+    DrawText(dc, L"Чтобы перейти в VestaHome, нажмите MUTE дважды", -1, &h,
              DT_CENTER | DT_WORDBREAK);
     SetTextColor(dc, RGB(243, 241, 236));
     FillRect(dc, &kBack, btn);
@@ -1642,7 +1641,7 @@ static void PaintSplash(HDC dc)   // the QR code on the left (boosty), the text 
     Text(dc, s, 310, 245, 790, 280, 22, 700, RGB(243, 241, 236), DT_LEFT | DT_SINGLELINE);
     LicenseWhy why = LicenseWhyNot(LICENSE_NONE, LICENSE_SUPPORTER, s_unit[0] != 0, s_keyFound);
     _snwprintf(s, 240, L"Ключ: %s — %s.%s", why.what, why.todo,
-               s_keyFound ? L"" : L" Нет ключа — укажите ID в сообщении, пришлю, и заставки больше не будет.");
+               s_keyFound ? L"" : L" Чтобы получить ключ, пришлите ID.");
     s[239] = 0;
     Text(dc, s, 310, 282, 780, 362, 18, 400, RGB(163, 168, 176), DT_LEFT | DT_WORDBREAK);
     if (s_splash == SPLASH_ASK) {
