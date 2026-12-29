@@ -18,6 +18,7 @@ struct PcmOut {
     int      cap[kPcmSlots];
     int      next;       // the slot the next piece goes to (the oldest one out)
     int      dropped;    // pieces dropped since PcmOpen
+    bool     stuck;      // a whole wait gave no buffer back: no more waits till one is (PcmPlay)
     int      bps;        // bytes a second
     int      leadMs;     // the lead (PcmSetLead), 0 none
     bool     held;       // waveOut paused till the lead is queued
@@ -65,7 +66,9 @@ inline bool PcmHoldAfter(bool held, int queuedMs, int leadMs, int queued)
 
 // waveOut (WAVE_MAPPER) for 16-bit PCM; false - no device (closed then).
 bool PcmOpen(PcmOut* o, int rate, int channels);
-// A piece queued; false - dropped (the queue full for kPcmWaitMs, no memory, or closed).
+// A piece queued; false - dropped (the queue full for kPcmWaitMs, no memory, or closed). A device that plays nothing
+// (the desk unit 2026-12-29: its buffers never come back) is waited for once, not at every piece: the thread that waits
+// reads the picture too - 5 pieces a second, 40 KB/s, the picture seconds late.
 bool PcmPlay(PcmOut* o, const BYTE* pcm, int len);
 int  PcmQueued(const PcmOut* o);   // pieces not played yet
 int  PcmQueuedMs(const PcmOut* o);   // ... their length

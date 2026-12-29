@@ -78,10 +78,13 @@ static bool WaitFree(PcmOut* o, WAVEHDR& w)
     DWORD start = GetTickCount();
     while (Busy(w)) {
         DWORD spent = GetTickCount() - start;
-        if (spent >= kPcmWaitMs)
+        if (o->stuck || spent >= kPcmWaitMs) {
+            o->stuck = true;
             return false;
+        }
         WaitForSingleObject(o->done, kPcmWaitMs - spent);
     }
+    o->stuck = false;
     return true;
 }
 

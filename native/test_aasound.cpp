@@ -126,6 +126,24 @@ int main()
     Check(st.dropped == 1 && o.dropped == 3, "1 dropped since the take");
     PcmClose(&o);
 
+    // a device that plays nothing (the desk unit 2026-12-29: Android Auto's picture seconds late): waited for once
+    Check(PcmOpen(&o, 16000, 1), "stuck: open");
+    waveOutPause(o.h);
+    for (int i = 0; i < kPcmSlots; i++)
+        PcmPlay(&o, s_second, 1600);   // (32 x 50 ms, none played)
+    t = GetTickCount();
+    for (int i = 0; i < 20; i++)
+        PcmPlay(&o, s_second, 1600);
+    waited = GetTickCount() - t;
+    Check(o.dropped == 20 && waited >= kPcmWaitMs - 20 && waited < kPcmWaitMs + 150, "stuck: 20 pieces dropped, one wait in all");
+    waveOutRestart(o.h);
+    Sleep(300);
+    Check(PcmPlay(&o, s_second, 1600) && o.dropped == 20, "stuck: it plays again - the next piece taken");
+    for (int i = 0; i < 40 && PcmQueued(&o) < kPcmSlots; i++)
+        PcmPlay(&o, s_second, 1600);
+    Check(PcmPlay(&o, s_second, 1600) && o.dropped == 20, "stuck no more: a full queue waited for as before");
+    PcmClose(&o);
+
     // over Wi-Fi: the lead and as much again of a late burst fit the slots (a piece: 2048 frames of 48 kHz)
     Check(kPcmSlots * 2048 / 48 >= 1300, "the slots hold the lead and a burst after a gap");
 
