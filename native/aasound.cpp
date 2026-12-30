@@ -73,6 +73,15 @@ void PcmFlush(PcmOut* o)
     Hold(o, false);
 }
 
+void PcmDropTorn(PcmOut* o, int missMs)
+{
+    if (!o->h || !o->held || missMs < kPcmTornMs)
+        return;
+    o->dropped += PcmQueued(o);
+    waveOutReset(o->h);   // (every buffer back, done)
+    Hold(o, false);       // (the next piece holds it again: the queue is empty)
+}
+
 static bool WaitFree(PcmOut* o, WAVEHDR& w)
 {
     DWORD start = GetTickCount();
@@ -139,7 +148,7 @@ void PcmGapInit(PcmGap* g)
     memset(g, 0, sizeof(*g));
 }
 
-void PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now)
+int PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now)
 {
     enum { kStepUs = 25000, kPauseUs = 5000000 };
     if (g->any && now - g->at > g->lateMax)
@@ -152,6 +161,7 @@ void PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now)
         g->lostMs += (int)(miss / 1000);
     }
     g->next = tsUs ? tsUs + lenUs : 0;
+    return miss > 0 ? (int)(miss / 1000) : 0;
 }
 
 PcmGap PcmGapTake(PcmGap* g)

@@ -47,7 +47,8 @@ struct PcmGap {
     DWORD            lateMax;
 };
 void   PcmGapInit(PcmGap* g);
-void   PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now);   // tsUs 0: a piece with no time
+// tsUs 0: a piece with no time. What is missing before this piece, ms (0 - nothing)
+int    PcmGapAdd(PcmGap* g, unsigned __int64 tsUs, int lenUs, DWORD now);
 PcmGap PcmGapTake(PcmGap* g);   // the numbers since the last take
 
 // The lead (the tester 2026-12-08: Android Auto over Wi-Fi stuttered - the stream stops up to 0.7 s at times, a queue
@@ -63,6 +64,11 @@ inline bool PcmHoldAfter(bool held, int queuedMs, int leadMs, int queued)
 {
     return held && queuedMs < leadMs && queued < kPcmSlots;
 }
+
+// The held queue's pieces with a hole after them: scraps that crept through while the link was down (the user 2026-12-30:
+// 29 s of music in 25 pieces a second apart, played in one go - "fast forward"). Dropped, the lead gathered anew.
+enum { kPcmTornMs = 300 };
+void PcmDropTorn(PcmOut* o, int missMs);
 
 // waveOut (WAVE_MAPPER) for 16-bit PCM; false - no device (closed then).
 bool PcmOpen(PcmOut* o, int rate, int channels);

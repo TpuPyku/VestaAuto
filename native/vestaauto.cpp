@@ -29,7 +29,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.33" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.34" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -488,11 +488,10 @@ static void OnSound(void*, int ch, int event, const u8* pcm, int len)
     }
     if (!o.leadMs && s_wifiOn)   // (Wi-Fi's gaps: aasound.h PcmHoldBefore; the cable - played as it comes)
         PcmSetLead(&o, kWifiLeadMs);
-    if (media)
-        PcmGapAdd(&s_gap, s_aa->soundTs, (int)((__int64)len * 1000000 / (48000 * 4)), GetTickCount());
-    if (media)
+    if (media) {
+        PcmDropTorn(&o, PcmGapAdd(&s_gap, s_aa->soundTs, (int)((__int64)len * 1000000 / (48000 * 4)), GetTickCount()));
         MediaPlay(o, pcm, len);
-    else
+    } else
         PcmPlay(&o, pcm, len);
 }
 
@@ -1008,10 +1007,22 @@ static void NetApAnew()   // a phone gone without a goodbye is refused by the ac
     VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=1\tall=1\tlink=0\tanew=1");
 }
 
+static bool WlWaiting();
+
+// AaTcpRead, but over as soon as the phone has connected anew: it left this session, whose socket would tell so only
+// when the system gives it up (the user 2026-12-30: 15 s of a frozen picture, the new connection waiting)
+static int WlRead(void* t, u8* buf, int cap)
+{
+    if (!WlWaiting())
+        return AaTcpRead(t, buf, cap);
+    Log(L"AA: телефон подключился заново - старый сеанс закрываю");
+    return -1;
+}
+
 static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its session (the cable's own), the rate logged
 {
     WifiLine(L"Подключаюсь к телефону…");
-    AaLink link = { t, AaTcpRead, AaTcpWrite };
+    AaLink link = { t, WlRead, AaTcpWrite };
     memset(&s_rate, 0, sizeof(s_rate));
     s_fedPushed = s_fedShown = 0;
     s_wifiOn = true;
@@ -1081,6 +1092,11 @@ static void WifiTry()
 enum { kWlReadMs = 500, kWlRetryMs = 30000 };
 static CRITICAL_SECTION s_wlCs;
 static AaTcp            s_wlPhone = { ~0u, 1000 };   // a phone's connection taken, waiting for the cable's thread
+
+static bool WlWaiting()
+{
+    return s_wlPhone.sock != ~0u;
+}
 
 static bool WlTake(AaTcp* t)   // the cable's thread: the waiting phone's connection, if there is one
 {

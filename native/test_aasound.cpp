@@ -171,6 +171,31 @@ int main()
     PcmGapAdd(&g, 740500 + 100000, 40000, 1120);
     Check(g.lost == 1 && g.lostMs == 100 && g.lateMax == 40, "... the last piece still known");
 
+    Check(PcmGapAdd(&g, 2000000, 40000, 1200) > 1000 && PcmGapAdd(&g, 2040000, 40000, 1240) == 0,
+          "what is missing before a piece is told");
+    PcmGapAdd(&g, 0, 40000, 1280);
+    Check(PcmGapAdd(&g, 9000000, 40000, 1320) == 0, "the time before not known: nothing missing");
+
+    // the user 2026-12-30: the link down 29 s, a piece a second crept through - held, then played in one go
+    Check(PcmOpen(&o, 16000, 1), "open for the torn queue");
+    PcmSetLead(&o, 300);
+    PcmPlay(&o, s_second, 3200);
+    PcmPlay(&o, s_second, 3200);
+    PcmDropTorn(&o, kPcmTornMs - 1);
+    Check(o.held && PcmQueuedMs(&o) == 200 && o.dropped == 0, "a small hole: the held queue kept");
+    PcmDropTorn(&o, kPcmTornMs);
+    Check(PcmQueued(&o) == 0 && o.dropped == 2, "a hole after it: the held queue dropped");
+    PcmPlay(&o, s_second, 3200);
+    PcmPlay(&o, s_second, 3200);
+    Check(o.held && PcmQueuedMs(&o) == 200, "... and gathered anew, still held");
+    PcmPlay(&o, s_second, 3200);
+    Check(!o.held, "the lead whole again: played");
+    PcmDropTorn(&o, 5000);
+    Check(PcmQueued(&o) > 0 && o.dropped == 2, "playing: nothing dropped");
+    PcmClose(&o);
+    PcmDropTorn(&o, 5000);
+    Check(o.dropped == 0, "closed: nothing");
+
     // the microphone: the unit's input 1 (sheet 19: 0 silent, 1 has sound), the mapper when there is no second one
     Check(MicDevice(5) == 1 && MicDevice(2) == 1, "several inputs: device 1");
     Check(MicDevice(1) == WAVE_MAPPER && MicDevice(0) == WAVE_MAPPER, "one input or none: the mapper");
