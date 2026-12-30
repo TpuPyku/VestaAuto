@@ -253,6 +253,13 @@ static void TestWanted()
     Check(!AawlWanted(s), "the button on the cable: not");
 }
 
+static void TestApAnew()
+{
+    Check(AawlApAnew(true, 0) && !AawlApAnew(false, 0), "the access point anew: a session lost, not without a reason");
+    Check(!AawlApAnew(false, 1) && AawlApAnew(false, 2) && !AawlApAnew(false, 3) && AawlApAnew(false, 4),
+          "the access point anew: after every second failed join");
+}
+
 static void TestChanOver()
 {
     AawlChan c = { false, true, false, false, false, 0 };
@@ -280,6 +287,7 @@ static void TestChanOver()
 int main()
 {
     TestChanOver();
+    TestApAnew();
     TestMessages();
     TestFrames();
     TestFramesWhole();

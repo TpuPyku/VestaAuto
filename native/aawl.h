@@ -72,6 +72,11 @@ enum { kAawlLostMs = 3000 };
 struct AawlChan { bool kick, wanted, ran, session, bye; unsigned long overMs; };   // ran: a session since it opened
 bool AawlChanOver(const AawlChan& c);
 
+// The unit's access point to be raised anew: a phone that went without a goodbye stays in its list, and it is refused
+// (association status 16) until then, the driver's memory running out meanwhile (HU 2026-12-30). lost - the session's
+// loss just seen; fails - the phone's joins failed in a row: after every second one.
+bool AawlApAnew(bool lost, int fails);
+
 void AawlMacText(const u8* mac, char* out);   // "00:1a:2b:c4:ff:09" (out: 18 bytes)
 // VestaHome.ini's access point (wifi.ap.ssid, "VestaHome" when none; wifi.ap.pass): false - no password of 8+ there
 bool AawlApConf(const char* ini, char* ssid, char* key);

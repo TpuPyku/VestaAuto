@@ -29,7 +29,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.32" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.33" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -367,6 +367,7 @@ static const wchar_t* kWifiFlag = L"AAWifi.on";   // beside the exe: the button 
 // one of them closed when asked): no session, the phone's Wi-Fi tries left unanswered until "on=0" or our screen
 static volatile bool s_held;
 static volatile bool s_wifiKick;   // the button pressed: the wireless start begun anew (WlThread)
+static volatile bool s_wlUp;       // Android Auto's Bluetooth service shown (WlThread)
 static volatile bool s_wifiOn;     // a session runs over Wi-Fi (the session's thread writes it)
 static bool WifiActive()   // the wireless start and the looks for the phone
 {
@@ -1001,6 +1002,12 @@ static void NetTell(bool on, bool now = false)
         VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=0\tnow=%d", now ? 1 : 0);
 }
 
+static void NetApAnew()   // a phone gone without a goodbye is refused by the access point: raised anew (AawlApAnew)
+{
+    Log(L"AA BT: прошу VestaHome поднять точку доступа заново");
+    VhapSend(s_addon.vh, s_addon.self, L"wifi.ap\ton=1\tall=1\tlink=0\tanew=1");
+}
+
 static void TcpSession(AaTcp* t)   // a phone found / taken over Wi-Fi: its session (the cable's own), the rate logged
 {
     WifiLine(L"Подключаюсь к телефону…");
@@ -1044,6 +1051,8 @@ static void WifiTry()
     int from, to, arpN = AaArpTable(arp, 128);
     AaWifiNet(&own, &mask, &from, &to);
     arpN = arpN < 0 ? 0 : arpN;
+    if (s_wlUp)      // (the phone calls over Bluetooth: the net's hundred addresses not tried every 8 s - with a phone
+        to = from - 1;   // gone from the access point the unit lost 8 MB a minute to them, HU 2026-12-30)
     int known = AaWifiCandidates(manual, arp, arpN, own, mask, 1, 0, list, AA_WIFI_MAX);
     int n = AaWifiCandidates(manual, arp, arpN, own, mask, from, to, list, AA_WIFI_MAX);
     AaTcp t = { ~0u, 1000 };   // (a read's second with nothing, as AOA1:)
@@ -1159,10 +1168,13 @@ static bool WlApWait()
     return up;
 }
 
+static int s_wlFails;   // the phone's joins to the access point failed in a row
+
 static bool WlChanOver(bool* ran, DWORD* live)   // our side to close the channel (aawl.h AawlChanOver)
 {
     if (s_wifiOn || s_wlPhone.sock != ~0u) {   // (taken, not begun yet: a session too)
         *ran = true;
+        s_wlFails = 0;
         *live = GetTickCount();
         return false;
     }
@@ -1191,6 +1203,8 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
         if (WlChanOver(&ran, &live)) {
             Log(L"AA BT: сеанса больше нет - закрываю канал, телефон позвонит снова");
             AaBtStop();
+            if (AawlApAnew(ran && !s_aa->byeDone && WifiActive(), 0))
+                NetApAnew();
             Sleep(2000);   // (served at once, the stack refused the next calls: WlThread)
             return;
         }
@@ -1202,8 +1216,11 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
             AaInit(&b, room, sizeof(room));
             AawlAnswer(net, id, body, len, &b, &note);
             WlNoteLog(note);
-            if (note.id == AAWL_CONNECT_STATUS && note.status && !s_wifiOn)
+            if (note.id == AAWL_CONNECT_STATUS && note.status && !s_wifiOn) {
                 WifiLine(L"Телефон не подключился к Wi-Fi, пробую ещё раз");
+                if (AawlApAnew(false, ++s_wlFails))
+                    NetApAnew();
+            }
             WlSend(b);
         }
     }
@@ -1243,7 +1260,7 @@ static DWORD WINAPI WlThread(void*)
                 Log(L"AA BT: служба Android Auto снята");
             AaBtStop();
             AaTcpClose(&l);
-            up = false;
+            up = s_wlUp = false;
             Sleep(1000);
             continue;
         }
@@ -1252,6 +1269,7 @@ static DWORD WINAPI WlThread(void*)
                 l.sock = AaTcpListen(AAWL_PORT);
             up = l.sock != ~0u && AaBtServe(&api, Log);
             if (!up) {
+                s_wlUp = false;
                 Log(L"AA BT: служба не поднялась (TCP %d %s) - снова через 30 с", AAWL_PORT,
                     l.sock != ~0u ? L"слушаю" : L"не открыт");
                 Sleep(kWlRetryMs);
@@ -1262,6 +1280,7 @@ static DWORD WINAPI WlThread(void*)
             Sleep(1000);
             continue;
         }
+        s_wlUp = true;
         int r = AaBtWait(1000);
         WlGive(l.sock);   // (the phone back over TCP without the channel: taken too)
         if (r > 0)
