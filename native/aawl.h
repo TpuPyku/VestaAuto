@@ -65,6 +65,13 @@ enum { kAawlKeepMs = 60000 };
 struct AawlState { bool on, held, shown, session, cable; unsigned long sinceMs; };
 bool AawlWanted(const AawlState& s);
 
+// The phone's channel to be closed by us, so that it calls anew (HU 2026-12-30: a session over Wi-Fi lost, the channel
+// left open - the phone took the session for a live one and never came back, the button did nothing): the button pressed,
+// the wireless start no longer wanted, or the session lost (not ended by the phone's goodbye) kAawlLostMs ago.
+enum { kAawlLostMs = 3000 };
+struct AawlChan { bool kick, wanted, ran, session, bye; unsigned long overMs; };   // ran: a session since it opened
+bool AawlChanOver(const AawlChan& c);
+
 void AawlMacText(const u8* mac, char* out);   // "00:1a:2b:c4:ff:09" (out: 18 bytes)
 // VestaHome.ini's access point (wifi.ap.ssid, "VestaHome" when none; wifi.ap.pass): false - no password of 8+ there
 bool AawlApConf(const char* ini, char* ssid, char* key);

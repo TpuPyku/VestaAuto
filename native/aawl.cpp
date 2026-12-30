@@ -118,6 +118,13 @@ void AawlSdp(int channel, AawlAttr* out)
     Attr(out + 3, 0x0100, name, sizeof(name));
 }
 
+bool AawlChanOver(const AawlChan& c)
+{
+    if (c.session)
+        return false;
+    return c.kick || !c.wanted || (c.ran && !c.bye && c.overMs >= (unsigned long)kAawlLostMs);
+}
+
 void AawlMacText(const u8* mac, char* out)
 {
     sprintf(out, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);

@@ -253,8 +253,33 @@ static void TestWanted()
     Check(!AawlWanted(s), "the button on the cable: not");
 }
 
+static void TestChanOver()
+{
+    AawlChan c = { false, true, false, false, false, 0 };
+    Check(!AawlChanOver(c), "no session yet: the channel waits");
+    c.overMs = kAawlLostMs;
+    Check(!AawlChanOver(c), "no session yet, however long: waits");
+    c.ran = true;
+    Check(AawlChanOver(c), "the session lost: closed, the phone calls anew");
+    c.overMs = kAawlLostMs - 1;
+    Check(!AawlChanOver(c), "just lost: a moment for the phone over TCP");
+    c.overMs = kAawlLostMs;
+    c.bye = true;
+    Check(!AawlChanOver(c), "the phone's own goodbye: not called back");
+    c.kick = true;
+    Check(AawlChanOver(c), "the button pressed: closed");
+    c.session = true;
+    Check(!AawlChanOver(c), "a session runs: kept, the button or not");
+    c.kick = false;
+    c.wanted = false;
+    Check(!AawlChanOver(c), "a session runs: kept");
+    c.session = false;
+    Check(AawlChanOver(c), "not wanted any more: closed");
+}
+
 int main()
 {
+    TestChanOver();
     TestMessages();
     TestFrames();
     TestFramesWhole();

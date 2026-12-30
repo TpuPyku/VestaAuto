@@ -28,7 +28,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.30" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.31" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -1158,6 +1158,17 @@ static bool WlApWait()
     return up;
 }
 
+static bool WlChanOver(bool* ran, DWORD* live)   // our side to close the channel (aawl.h AawlChanOver)
+{
+    if (s_wifiOn || s_wlPhone.sock != ~0u) {   // (taken, not begun yet: a session too)
+        *ran = true;
+        *live = GetTickCount();
+        return false;
+    }
+    AawlChan c = { s_wifiKick, WifiActive() || s_pairing, *ran, false, s_aa->byeDone, GetTickCount() - *live };
+    return AawlChanOver(c);
+}
+
 static void WlChannel(unsigned int listener)   // the phone's channel open: its messages answered while it lasts
 {
     static AawlIn in;   // (big: not on the stack)
@@ -1173,7 +1184,15 @@ static void WlChannel(unsigned int listener)   // the phone's channel open: its 
     AawlStartRequest(&b, net);
     WlSend(b);
     in.n = 0;
+    bool ran = false;
+    DWORD live = GetTickCount();
     for (int n; (n = AaBtRead(buf, sizeof(buf), kWlReadMs)) >= 0; WlGive(listener)) {
+        if (WlChanOver(&ran, &live)) {
+            Log(L"AA BT: сеанса больше нет - закрываю канал, телефон позвонит снова");
+            AaBtStop();
+            Sleep(2000);   // (served at once, the stack refused the next calls: WlThread)
+            return;
+        }
         if (!AawlPut(&in, buf, n))
             Log(L"AA BT: сообщение телефона длиннее %d байт - отброшено", AAWL_ROOM);
         int id, len;
