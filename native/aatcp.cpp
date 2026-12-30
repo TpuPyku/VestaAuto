@@ -145,6 +145,27 @@ bool AaTcpStart()
     return s_up;
 }
 
+int AaTcpSafe(int (*fn)(void*), void* arg)
+{
+    __try {
+        return fn(arg);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        WSASetLastError(WSAECONNABORTED);
+        return -1;
+    }
+}
+
+struct IoArg {   // a socket's call: what it is given
+    SOCKET             s;
+    char*              buf;
+    int                len;
+    const sockaddr_in* to;
+};
+static int IoConnect(void* p) { IoArg* a = (IoArg*)p; return connect(a->s, (const sockaddr*)a->to, sizeof(*a->to)); }
+static int IoRecv(void* p)    { IoArg* a = (IoArg*)p; return recv(a->s, a->buf, a->len, 0); }
+static int IoSend(void* p)    { IoArg* a = (IoArg*)p; return send(a->s, a->buf, a->len, 0); }
+static int IoAccept(void* p)  { IoArg* a = (IoArg*)p; return (int)accept(a->s, NULL, NULL); }
+
 static int Ready(unsigned int sock, bool write, long ms)   // 1 ready, 0 not within ms, -1 failed
 {
     fd_set set;
@@ -169,7 +190,8 @@ static SOCKET Start(AaIp ip, int port)   // a connection begun (non-blocking); I
     a.sin_family = AF_INET;
     a.sin_port = htons((u_short)port);
     a.sin_addr.s_addr = htonl(ip);
-    if (connect(s, (sockaddr*)&a, sizeof(a)) != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
+    IoArg io = { s, NULL, 0, &a };
+    if (AaTcpSafe(IoConnect, &io) != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
         closesocket(s);
         return INVALID_SOCKET;
     }
@@ -276,7 +298,8 @@ bool AaTcpAccept(unsigned int listener, AaTcp* t, int waitMs)
     t->sock = ~0u;
     if (listener == ~0u || Ready(listener, false, waitMs) <= 0)
         return false;
-    SOCKET s = accept((SOCKET)listener, NULL, NULL);
+    IoArg io = { (SOCKET)listener, NULL, 0, NULL };
+    SOCKET s = (SOCKET)AaTcpSafe(IoAccept, &io);
     u_long nb = 1;   // (as AaTcpFind's: AaTcpRead / AaTcpWrite wait with select)
     if (s == INVALID_SOCKET || ioctlsocket(s, FIONBIO, &nb) != 0) {
         if (s != INVALID_SOCKET)
@@ -296,7 +319,8 @@ int AaTcpRead(void* ctx, u8* buf, int cap)
     int r = Ready(t->sock, false, t->waitMs);
     if (r <= 0)
         return r;
-    int k = recv((SOCKET)t->sock, (char*)buf, cap, 0);
+    IoArg io = { (SOCKET)t->sock, (char*)buf, cap, NULL };
+    int k = AaTcpSafe(IoRecv, &io);
     if (k > 0)
         return k;
     return k < 0 && WSAGetLastError() == WSAEWOULDBLOCK ? 0 : -1;
@@ -307,7 +331,8 @@ bool AaTcpWrite(void* ctx, const u8* buf, int len)
     AaTcp* t = (AaTcp*)ctx;
     DWORD t0 = GetTickCount();
     for (int at = 0; at < len && t->sock != ~0u;) {
-        int k = send((SOCKET)t->sock, (const char*)buf + at, len - at, 0);
+        IoArg io = { (SOCKET)t->sock, (char*)buf + at, len - at, NULL };
+        int k = AaTcpSafe(IoSend, &io);
         if (k > 0) {
             at += k;
             continue;

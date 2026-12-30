@@ -189,6 +189,15 @@ static void TestSocket()
     closesocket(l);
 }
 
+static int Breaks(void*) { *(volatile int*)0 = 1; return 5; }
+static int Seven(void* p) { return *(int*)p; }
+static void TestSafe()   // the system breaking inside a socket's call: a failed call, the program lives
+{
+    int v = 7;
+    Check(AaTcpSafe(Seven, &v) == 7, "a call's own result");
+    Check(AaTcpSafe(Breaks, NULL) == -1 && WSAGetLastError() == WSAECONNABORTED, "broken inside: a failure, not a crash");
+}
+
 static void TestServer()   // the unit the server: a phone connects to it (wireless Android Auto)
 {
     AaTcp l = { AaTcpListen(0), 0 };
@@ -289,6 +298,7 @@ int main()
     TestCandidatesEdges();
     TestRate();
     TestSocket();
+    TestSafe();
     TestServer();
     TestMac();
     TestUnitNet();

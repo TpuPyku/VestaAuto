@@ -21,6 +21,7 @@
 #include "aatcp.h"   // Android Auto over Wi-Fi, the probe
 #include "aawl.h"    // wireless Android Auto: its start over Bluetooth
 #include "aabt.h"
+#include "vcrash.h"  // VestaCore: where a thread broke, for the log
 #include "vtheme.h"  // VestaCore: where VestaHome is (its VestaHome.ini: the access point)
 #include "cpcproto.h"   // the Carlinkit adapter's frames (the probe)
 
@@ -28,7 +29,7 @@
 // filtered after the rate's change
 static Eq s_eq;
 #include "obj\buildymd.h"   // BUILD_YMD, the build's date (build.bat)
-#define VA_VER L"1.31" L"." BUILD_YMD   // the version: here x.y, the date by the build
+#define VA_VER L"1.32" L"." BUILD_YMD   // the version: here x.y, the date by the build
 static const wchar_t* kVer = VA_VER;
 enum { TIMER_STATS = 2, TIMER_SPLASH = 3, TIMER_FRONT = 4, TIMER_BYE = 5, kFindMs = 3000, kStatsMs = 2000,
        kByeMs = 2000 };
@@ -1296,6 +1297,11 @@ static bool WifiFlagged()
     return GetFileAttributes(path) != 0xFFFFFFFF;
 }
 
+static void CrashLine(const wchar_t* line)   // where a thread broke (vcrash.h)
+{
+    Log(L"%s", line);
+}
+
 static DWORD WINAPI AaThread(void*)
 {
     for (;;) {
@@ -1931,6 +1937,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int)
     s_wifiWant = WifiFlagged();
     if (s_wifiWant)
         wcscpy(s_line, kWifiLine);
+    CrashInit(CrashLine);
     CloseHandle(CreateThread(NULL, 0, AaThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, WlThread, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, CpcThread, NULL, 0, NULL));   // (the Carlinkit adapter's probe: CPB1:)

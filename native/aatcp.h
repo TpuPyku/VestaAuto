@@ -45,6 +45,9 @@ struct AaTcp {
     int          waitMs;   // a read's wait with nothing (1000: as AOA1: gives 0 after 1 s)
 };
 bool AaTcpStart();   // WSAStartup, once
+// A call into the unit's sockets: fn(arg)'s result; -1, WSAECONNABORTED - the system broke inside it (the desk unit
+// 2026-12-30: connect just after the phone's Wi-Fi went took the whole program: wspm.dll raised an access violation)
+int  AaTcpSafe(int (*fn)(void*), void* arg);
 // Connects to the first of ips that takes TCP on port, `batch` tried at once, each round waiting up to waitMs: its
 // index (t->sock connected), -1 none
 int  AaTcpFind(AaTcp* t, const AaIp* ips, int n, int port, int batch, int waitMs);
